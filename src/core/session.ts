@@ -127,6 +127,67 @@ export class SessionStore {
   }
 }
 
+export interface SessionHitSummary {
+  id: string;
+  harness: string;
+  startedAt: string;
+  endedAt?: string;
+  status: string;
+  prompts: number;
+  hitPrompts: number;
+  hitRate: number;
+  avgHits: number;
+  hitPages: number;
+  adoptedPages: number;
+  adoptionRate: number;
+}
+
+/**
+ * Per-session recall hit-rate summary derived from recorded prompts.
+ *
+ * - `hitRate`: prompts with at least one recalled page / total prompts.
+ * - `avgHits`: average number of recalled pages injected per prompt.
+ * - `adoptionRate`: unique recalled pages that the session then wrote to /
+ *   total unique recalled pages. Older sessions without `adoptedPaths` fall
+ *   back to `touched ∩ hitPaths`.
+ */
+export function sessionHitSummaries(sessionsDir: string): SessionHitSummary[] {
+  const out: SessionHitSummary[] = [];
+  for (const raw of readJsonFiles(sessionsDir)) {
+    const s = raw as SessionState;
+    if (!s || typeof s.id !== 'string' || !Array.isArray(s.prompts)) continue;
+    const prompts = s.prompts.length;
+    const hitPrompts = s.prompts.filter((p) => Array.isArray(p.hitPaths) && p.hitPaths.length > 0).length;
+    const hitSet = new Set<string>();
+    let totalHits = 0;
+    for (const p of s.prompts) {
+      for (const h of p.hitPaths ?? []) hitSet.add(h);
+      totalHits += p.hitPaths?.length ?? 0;
+    }
+    const touched = new Set(s.touched ?? []);
+    const adoptedSet = new Set(
+      s.adoptedPaths ?? [...hitSet].filter((p) => touched.has(p)),
+    );
+    const hitPages = hitSet.size;
+    out.push({
+      id: s.id,
+      harness: s.harness,
+      startedAt: s.startedAt,
+      ...(s.endedAt ? { endedAt: s.endedAt } : {}),
+      status: s.status,
+      prompts,
+      hitPrompts,
+      hitRate: prompts > 0 ? hitPrompts / prompts : 0,
+      avgHits: prompts > 0 ? totalHits / prompts : 0,
+      hitPages,
+      adoptedPages: adoptedSet.size,
+      adoptionRate: hitPages > 0 ? adoptedSet.size / hitPages : 0,
+    });
+  }
+  out.sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''));
+  return out;
+}
+
 function readJsonFiles(dir: string): unknown[] {
   const out: unknown[] = [];
   let names: string[] = [];

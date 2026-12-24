@@ -134,6 +134,12 @@ export interface SessionState {
   /** Docs touched by this session, used for the end-of-session report. */
   touched: string[];
   /**
+   * Pages that were recalled in this session and then written to by it.
+   * Recorded at session end as the automated adoption signal behind the
+   * `adopted` stat and the per-session adoption rate.
+   */
+  adoptedPaths?: string[];
+  /**
    * Pages already pushed by the file-access hook. Kept per session so a model
    * that reads the same file five times is told about its knowledge page once.
    */
