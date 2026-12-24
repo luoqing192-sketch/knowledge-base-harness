@@ -1,0 +1,32 @@
+# dependencies / build output
+node_modules/
+dist/
+__pycache__/
+*.pyc
+
+# personal knowledge & content (never commit)
+knowledge/
+assets/
+archive/
+.obsidian/
+.kb/
+eval/.data/
+eval/results/*
+!eval/results/.gitkeep
+eval/cases/*
+!eval/cases/.gitkeep
+eval/INCIDENTS.md
+
+# personal one-off migration tools / reports
+tools/kb_migrate.py
+tools/_migration-report.json
+
+# local config overrides
+kb.config.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
