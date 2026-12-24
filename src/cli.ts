@@ -456,36 +456,11 @@ function cmdSessionStats(args: string[]): void {
   }
   const totalPrompts = sessions.reduce((a, s) => a + s.prompts, 0);
   const totalHit = sessions.reduce((a, s) => a + s.hitPrompts, 0);
-  const hitPages = new Set<string>();
-  const adoptedPages = new Set<string>();
-  for (const id of sessions.map((s) => s.id)) {
-    const raw = (() => {
-      try {
-        return fs.readFileSync(path.join(e.cfg.dataDir, 'sessions', `${id}.json`), 'utf8');
-      } catch {
-        return null;
-      }
-    })();
-    if (!raw) continue;
-    try {
-      const st = JSON.parse(raw) as {
-        prompts?: Array<{ hitPaths?: string[] }>;
-        touched?: string[];
-        adoptedPaths?: string[];
-      };
-      const hits = new Set<string>();
-      for (const p of st.prompts ?? []) for (const h of p.hitPaths ?? []) hits.add(h);
-      for (const h of hits) hitPages.add(h);
-      const touched = new Set(st.touched ?? []);
-      const adopted = st.adoptedPaths ?? [...hits].filter((h) => touched.has(h));
-      for (const a of adopted) adoptedPages.add(a);
-    } catch {
-      /* ignore corrupt session */
-    }
-  }
+  const hitPages = sessions.reduce((a, s) => a + s.hitPages, 0);
+  const adoptedPages = sessions.reduce((a, s) => a + s.adoptedPages, 0);
   out('');
   out(
-    `ALL sessions=${sessions.length} prompts=${totalPrompts} hitPrompts=${totalHit} hitRate=${pct(totalPrompts > 0 ? totalHit / totalPrompts : 0)} hitPages=${hitPages.size} adoptedPages=${adoptedPages.size} adoptRate=${pct(hitPages.size > 0 ? adoptedPages.size / hitPages.size : 0)}`,
+    `ALL sessions=${sessions.length} prompts=${totalPrompts} hitPrompts=${totalHit} hitRate=${pct(totalPrompts > 0 ? totalHit / totalPrompts : 0)} hitPages=${hitPages} adoptedPages=${adoptedPages} adoptRate=${pct(hitPages > 0 ? adoptedPages / hitPages : 0)}`,
   );
 }
 

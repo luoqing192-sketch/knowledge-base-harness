@@ -140,6 +140,12 @@ export interface SessionState {
    */
   adoptedPaths?: string[];
   /**
+   * Every page recalled during this session: prompt hook hits, path-recall
+   * hits, and MCP `kb_query`/`kb_index`/`kb_read` lookups. Kept separately
+   * from `prompts[].hitPaths` because MCP retrieval has no prompt entry.
+   */
+  recalledPaths?: string[];
+  /**
    * Pages already pushed by the file-access hook. Kept per session so a model
    * that reads the same file five times is told about its knowledge page once.
    */

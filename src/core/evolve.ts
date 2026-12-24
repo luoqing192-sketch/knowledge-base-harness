@@ -3,7 +3,7 @@ import path from 'node:path';
 import { type MemoryTarget, type ParsedDoc, type RecallHit } from './types.js';
 import { KbStore } from './store.js';
 import { type MemoryStore } from './memory.js';
-import { readIfExists, ensureDir, writeAtomic } from './fsx.js';
+import { readIfExists, ensureDir, writeAtomic, statOrNull } from './fsx.js';
 import {
   SECTION_CONCLUSIONS,
   SECTION_DETAILS,
@@ -53,13 +53,16 @@ export interface StatsFile {
 export class StatsStore {
   private file: string;
   private cache: StatsFile | null = null;
+  private mtimeMs = 0;
 
   constructor(dataDir: string) {
     this.file = path.join(dataDir, 'state', 'stats.json');
   }
 
   load(): StatsFile {
-    if (this.cache) return this.cache;
+    const mtime = statOrNull(this.file)?.mtimeMs ?? 0;
+    if (this.cache && mtime === this.mtimeMs) return this.cache;
+    this.mtimeMs = mtime;
     const raw = readIfExists(this.file);
     if (!raw) {
       this.cache = { version: 1, pages: {} };
@@ -78,6 +81,7 @@ export class StatsStore {
     if (!this.cache) return;
     ensureDir(path.dirname(this.file));
     writeAtomic(this.file, JSON.stringify(this.cache, null, 2));
+    this.mtimeMs = statOrNull(this.file)?.mtimeMs ?? 0;
   }
 
   page(rel: string): PageStats {

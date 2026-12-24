@@ -174,10 +174,14 @@ export class KbEngine {
     if (hits.length > 0) {
       recordRecall(this.stats, hits);
       this.stats.save();
+      this.markSessionRecalled(hits.map((h) => h.path));
     }
 
     this.sessions.mutate(() => {
       session.prompts.push({ at: isoNow(), text: truncate(text, 500), hitPaths: hits.map((h) => h.path) });
+      const recalled = new Set(session.recalledPaths ?? []);
+      for (const h of hits) recalled.add(h.path);
+      session.recalledPaths = [...recalled];
       this.sessions.save(session);
     });
 
@@ -337,10 +341,11 @@ export class KbEngine {
     let summary: UpsertSummary | null = null;
     let evolution: EvolutionReport | null = null;
     let demoted: DemoteResult[] = [];
-    const hitPaths = new Set<string>();
+    const hitPaths = new Set<string>(state?.recalledPaths ?? []);
     for (const p of state?.prompts ?? []) {
       for (const h of p.hitPaths ?? []) hitPaths.add(h);
     }
+    const priorAdopted = new Set<string>(state?.adoptedPaths ?? []);
     const adoptedPaths: string[] = [];
     if (!opts.dryRun && accepted.length > 0) {
       const routed: RoutedConclusion[] = routeConclusions(this.store, accepted);
@@ -360,11 +365,14 @@ export class KbEngine {
       // Adoption proxy: a page that was recalled during this session and then
       // written to by it. This feeds the `adopted` stat used by pageWeight.
       for (const r of summary.results) {
-        if (hitPaths.has(r.path) && !adoptedPaths.includes(r.path)) adoptedPaths.push(r.path);
+        if (hitPaths.has(r.path) && !priorAdopted.has(r.path) && !adoptedPaths.includes(r.path)) {
+          adoptedPaths.push(r.path);
+        }
       }
       if (adoptedPaths.length > 0) recordAdoption(this.stats, adoptedPaths);
       if (state) {
         this.sessions.mutate(() => {
+          state.recalledPaths = [...new Set([...(state.recalledPaths ?? []), ...hitPaths])];
           state.adoptedPaths = [...new Set([...(state.adoptedPaths ?? []), ...adoptedPaths])];
           this.sessions.save(state);
         });
@@ -476,16 +484,32 @@ export class KbEngine {
     // written, and the Stop hook will distil it properly later.
 
     const accepted = this.filterAccepted(candidates).accepted;
+    const hitPaths = new Set<string>(state.recalledPaths ?? []);
+    for (const p of state.prompts) for (const h of p.hitPaths ?? []) hitPaths.add(h);
+    const priorAdopted = new Set<string>(state.adoptedPaths ?? []);
+    const adoptedPaths: string[] = [];
     let written: UpsertSummary | null = null;
     if (accepted.length > 0) {
       written = applyRoutedConclusions(this.store, routeConclusions(this.store, accepted));
-      for (const r of written.results) this.stats.bump(r.path, 'writes');
+      for (const r of written.results) {
+        if (!state.touched.includes(r.path)) state.touched.push(r.path);
+        this.stats.bump(r.path, 'writes');
+        if (hitPaths.has(r.path) && !priorAdopted.has(r.path) && !adoptedPaths.includes(r.path)) {
+          adoptedPaths.push(r.path);
+        }
+      }
+      if (adoptedPaths.length > 0) recordAdoption(this.stats, adoptedPaths);
       this.stats.save();
     }
 
     this.sessions.mutate(() => {
-      // Keep `touched` (it is a report of the whole session) but drop the
-      // pending material we just settled, so the Stop hook does not redo it.
+      // Keep `touched` and `recalledPaths` (they are reports of the whole
+      // session) but drop the pending material we just settled, so the Stop
+      // hook does not redo it.
+      state.recalledPaths = [...new Set([...(state.recalledPaths ?? []), ...hitPaths])];
+      if (adoptedPaths.length > 0) {
+        state.adoptedPaths = [...new Set([...(state.adoptedPaths ?? []), ...adoptedPaths])];
+      }
       state.notes = [];
       state.prompts = [];
       this.sessions.save(state);
@@ -533,8 +557,41 @@ export class KbEngine {
     if (hits.length > 0) {
       recordRecall(this.stats, hits);
       this.stats.save();
+      this.markSessionRecalled(hits.map((h) => h.path));
     }
     return { hits, context: renderTieredHits(hits, this.cfg) };
+  }
+
+  /**
+   * Record pages surfaced outside the prompt hook (MCP kb_query/kb_index,
+   * kb_read, path recall) against the active session. MCP retrieval has no
+   * prompt entry of its own, so it is attached to the latest prompt's hit
+   * paths as well as `recalledPaths`; otherwise sessions relying on MCP tools
+   * show `hitPaths: []` and can never report adoption.
+   */
+  markRecalled(paths: string[]): void {
+    this.markSessionRecalled(paths);
+  }
+
+  private markSessionRecalled(paths: string[]): void {
+    const unique = [...new Set(paths.filter((p) => p.trim() !== ''))];
+    if (unique.length === 0) return;
+    this.sessions.mutate(() => {
+      const id = this.sessions.activeId();
+      if (!id) return;
+      const state = this.sessions.load(id);
+      if (!state || state.status !== 'active') return;
+      const recalled = new Set(state.recalledPaths ?? []);
+      for (const p of unique) recalled.add(p);
+      state.recalledPaths = [...recalled];
+      const last = state.prompts[state.prompts.length - 1];
+      if (last) {
+        const hits = new Set(last.hitPaths ?? []);
+        for (const p of unique) hits.add(p);
+        last.hitPaths = [...hits];
+      }
+      this.sessions.save(state);
+    });
   }
 
   /** Which pages route to this file — the dry run for `paths:` front matter. */
@@ -575,6 +632,7 @@ export class KbEngine {
     if (already.length === 0) return { hits: [], context: '' };
     recordRecall(this.stats, already);
     this.stats.save();
+    this.markSessionRecalled(already.map((h) => h.path));
     return {
       hits: already,
       context: renderIndex(already, {
@@ -597,7 +655,40 @@ export class KbEngine {
       ...(supersedes ? { supersedes } : {}),
     }));
     const routed = routeConclusions(this.store, conclusions, targetPath ? { targetPath } : {});
-    return applyRoutedConclusions(this.store, routed);
+    const summary = applyRoutedConclusions(this.store, routed);
+    this.recordManualWrites(summary);
+    return summary;
+  }
+
+  /**
+   * Account for direct writes (MCP kb_note, CLI note, promote-memory): bump
+   * `writes` and, when an active session had recalled the same page, record
+   * adoption immediately so `adoptedPaths` works for MCP-only sessions too.
+   */
+  private recordManualWrites(summary: UpsertSummary): void {
+    if (summary.results.length === 0) return;
+    const paths = [...new Set(summary.results.map((r) => r.path))];
+    for (const p of paths) this.stats.bump(p, 'writes');
+    this.stats.save();
+    this.sessions.mutate(() => {
+      const id = this.sessions.activeId();
+      if (!id) return;
+      const state = this.sessions.load(id);
+      if (!state || state.status !== 'active') return;
+      const recalled = new Set<string>(state.recalledPaths ?? []);
+      for (const prompt of state.prompts) for (const h of prompt.hitPaths ?? []) recalled.add(h);
+      const adopted = new Set<string>(state.adoptedPaths ?? []);
+      for (const p of paths) {
+        if (!state.touched.includes(p)) state.touched.push(p);
+        if (recalled.has(p) && !adopted.has(p)) {
+          adopted.add(p);
+          recordAdoption(this.stats, [p]);
+        }
+      }
+      state.adoptedPaths = [...adopted];
+      this.stats.save();
+      this.sessions.save(state);
+    });
   }
 
   compress(target?: string): Array<{ path: string; before: number; after: number }> {

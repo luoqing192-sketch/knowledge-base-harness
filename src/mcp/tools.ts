@@ -139,6 +139,7 @@ export async function callKbTool(
       const rel = String(args['path'] ?? '');
       const raw = engine.store.raw(rel);
       if (raw === null) return textResult(`No page at ${rel}`, true);
+      engine.markRecalled([rel]);
       return textResult(raw);
     }
     case 'kb_note': {
