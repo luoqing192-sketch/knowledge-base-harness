@@ -161,7 +161,8 @@ py -3 -X utf8 tools/kb_lint.py      # Linux/macOS 用 python3
 
 ```bash
 # 查看
-node dist/cli.js stats
+node dist/cli.js stats                 # 按页面：召回/采纳/写入次数
+node dist/cli.js stats --sessions      # 按会话：命中率、平均命中条数、采纳率
 node dist/cli.js tree
 node dist/cli.js memory memory
 node dist/cli.js summary --dry-run
