@@ -290,6 +290,21 @@ export class KbEngine {
 
     if (transcript) {
       const parsed = readTranscript(transcript);
+      // A Claude Code transcript file contains the whole conversation, not just
+      // this turn. Without a time window, every Stop hook re-distils older user
+      // messages and keeps recreating pages such as "d.md". Only consider
+      // messages at or after when this session started.
+      if (state?.startedAt) {
+        const startedMs = Date.parse(state.startedAt);
+        if (Number.isFinite(startedMs)) {
+          const scoped = parsed.messages.filter((m) => {
+            if (!m.at) return true;
+            const t = Date.parse(m.at);
+            return !Number.isFinite(t) || t >= startedMs - 2000;
+          });
+          if (scoped.length > 0) parsed.messages = scoped;
+        }
+      }
       const distilled = distillTranscript(parsed.messages);
       for (const d of distilled) {
         candidates.push({
