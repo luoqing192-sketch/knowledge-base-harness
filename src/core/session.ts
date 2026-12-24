@@ -158,15 +158,19 @@ export function sessionHitSummaries(sessionsDir: string): SessionHitSummary[] {
     if (!s || typeof s.id !== 'string' || !Array.isArray(s.prompts)) continue;
     const prompts = s.prompts.length;
     const hitPrompts = s.prompts.filter((p) => Array.isArray(p.hitPaths) && p.hitPaths.length > 0).length;
-    const hitSet = new Set<string>();
+    const hitSet = new Set<string>(s.recalledPaths ?? []);
     let totalHits = 0;
     for (const p of s.prompts) {
       for (const h of p.hitPaths ?? []) hitSet.add(h);
       totalHits += p.hitPaths?.length ?? 0;
     }
     const touched = new Set(s.touched ?? []);
+    // Older sessions have no `adoptedPaths`; only treat them as adoption
+    // evidence when the field exists (an explicit `[]` means "none adopted").
     const adoptedSet = new Set(
-      s.adoptedPaths ?? [...hitSet].filter((p) => touched.has(p)),
+      s.adoptedPaths !== undefined
+        ? s.adoptedPaths
+        : [...hitSet].filter((p) => touched.has(p)),
     );
     const hitPages = hitSet.size;
     out.push({
