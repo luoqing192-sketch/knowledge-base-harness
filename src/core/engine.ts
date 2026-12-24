@@ -165,6 +165,7 @@ export class KbEngine {
     // the whole index for nothing.
     const hits = recall(this.store, text, {
       limit: Math.max(5, this.cfg.snippetHitCount + this.cfg.indexHitCount),
+      ...(this.cfg.minRecallScore > 0 ? { minScore: this.cfg.minRecallScore } : {}),
     });
     const recallBlock = renderTieredHits(hits, this.cfg);
     const context = [memoryBlock, recallBlock].filter((b) => b !== '').join('\n\n');
@@ -463,7 +464,10 @@ export class KbEngine {
   // -------------------------------------------------------------- utilities
 
   recallQuery(query: string, limit = 6): { hits: RecallHit[]; context: string } {
-    const hits = recall(this.store, query, { limit });
+    const hits = recall(this.store, query, {
+      limit,
+      ...(this.cfg.minRecallScore > 0 ? { minScore: this.cfg.minRecallScore } : {}),
+    });
     if (hits.length > 0) {
       recordRecall(this.stats, hits);
       this.stats.save();

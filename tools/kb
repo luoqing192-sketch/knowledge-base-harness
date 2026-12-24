@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+export KB_CONFIG="$DIR/kb.config.json"
+export KB_ROOT="$DIR/knowledge"
+export KB_DATA_DIR="$DIR/.kb"
+NODE_BIN="${NODE_BIN:-node}"
+exec "$NODE_BIN" "$DIR/dist/cli.js" "$@"

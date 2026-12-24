@@ -42,7 +42,7 @@ export const codexAdapter: HarnessAdapter = {
 
   artifacts(ctx: AdapterContext, opts: InstallOptions): InstallArtifact[] {
     // Resolution order, matching how Codex itself finds its config:
-    //   explicit targetDir → this machine's CODEX_HOME → <home>/.codex
+    //   explicit targetDir → the current CODEX_HOME → <home>/.codex
     // Codex ignores a project-level `.codex/config.toml` for mcp_servers, so
     // writing there would silently do nothing. `--scope project` is still
     // honoured when a caller insists.

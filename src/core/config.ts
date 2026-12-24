@@ -25,6 +25,8 @@ export interface KbConfig {
   layout: LayoutMode;
   /** Session distillation thresholds. */
   minPromptCharsForRecall: number;
+  /** Recall hits below this score are dropped (keeps small talk from injecting noise). */
+  minRecallScore: number;
   minConclusionConfidence: 'high' | 'medium' | 'low';
   /** Skip writing conclusions below this many characters. */
   minConclusionChars: number;
@@ -63,9 +65,10 @@ export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> 
   maxBulletsPerSection: 40,
   maxDepth: 4,
   backlinks: true,
-  harnesses: ['claude-code', 'codex', 'qoder', 'workbuddy', 'trae', 'dsh', 'generic'],
+  harnesses: ['claude-code'],
   layout: 'multi',
   minPromptCharsForRecall: 4,
+  minRecallScore: 0.01,
   minConclusionConfidence: 'low',
   minConclusionChars: 8,
   memoryCharLimit: 4_000,
@@ -104,11 +107,13 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
   const projectRoot = findProjectRoot(cwd);
   const base = defaultPaths(projectRoot);
   const candidates = [
+    ...(process.env['KB_CONFIG'] ? [process.env['KB_CONFIG']!] : []),
     path.join(cwd, CONFIG_FILE),
     path.join(projectRoot, CONFIG_FILE),
     path.join(os.homedir(), '.knowledge-base-harness', CONFIG_FILE),
   ];
   let fileCfg: Partial<KbConfig> = {};
+  let anchor = projectRoot;
   for (const file of candidates) {
     const raw = readIfExists(file);
     if (raw) {
@@ -117,9 +122,18 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
       } catch (err) {
         throw new Error(`kb: invalid JSON in ${file}: ${(err as Error).message}`);
       }
+      anchor = path.dirname(path.resolve(file));
       break;
     }
   }
+
+  // Environment overrides let hooks and the MCP server point at a knowledge base
+  // outside the current project (the hook runs with the session's cwd, which may
+  // be any sub-directory or worktree).
+  const envCfg: Partial<KbConfig> = {};
+  if (process.env['KB_ROOT']) envCfg.kbRoot = process.env['KB_ROOT'];
+  if (process.env['KB_DATA_DIR']) envCfg.dataDir = process.env['KB_DATA_DIR'];
+  if (process.env['KB_MEMORY_DIR']) envCfg.memoryDir = process.env['KB_MEMORY_DIR'];
 
   const cfg: KbConfig = {
     ...DEFAULT_CONFIG,
@@ -127,14 +141,19 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
     dataDir: base.dataDir,
     memoryDir: path.join(base.kbRoot, MEMORY_DIRNAME),
     ...fileCfg,
+    ...envCfg,
     ...overrides,
   };
 
-  // Relative paths in the config file resolve against the config file location,
-  // which for us is the project root.
-  if (!path.isAbsolute(cfg.kbRoot)) cfg.kbRoot = path.resolve(projectRoot, cfg.kbRoot);
-  if (!path.isAbsolute(cfg.dataDir)) cfg.dataDir = path.resolve(projectRoot, cfg.dataDir);
-  if (!path.isAbsolute(cfg.memoryDir)) cfg.memoryDir = path.resolve(projectRoot, cfg.memoryDir);
+  // Relative paths in a config file resolve against that file's directory.
+  if (!path.isAbsolute(cfg.kbRoot)) cfg.kbRoot = path.resolve(anchor, cfg.kbRoot);
+  if (!path.isAbsolute(cfg.dataDir)) cfg.dataDir = path.resolve(anchor, cfg.dataDir);
+  const memoryGiven = Boolean(fileCfg.memoryDir || envCfg.memoryDir || overrides.memoryDir);
+  if (memoryGiven) {
+    if (!path.isAbsolute(cfg.memoryDir)) cfg.memoryDir = path.resolve(anchor, cfg.memoryDir);
+  } else {
+    cfg.memoryDir = path.join(cfg.kbRoot, MEMORY_DIRNAME);
+  }
   return cfg;
 }
 

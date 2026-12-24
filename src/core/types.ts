@@ -51,6 +51,12 @@ export interface DocFrontmatter {
    * mention it.
    */
   paths?: string[];
+  /**
+   * Extra front-matter fields authored by other tools (e.g. Obsidian notes carry
+   * `type`, `domain`, `status`, `verified`, `source_branch`). They are preserved
+   * verbatim on rewrite instead of being dropped by the serialiser.
+   */
+  extra?: Record<string, string | number | boolean | string[]>;
 }
 
 export interface Section {

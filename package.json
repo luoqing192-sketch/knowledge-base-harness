@@ -1,8 +1,8 @@
 {
-  "name": "knowledge-base-harness",
+  "name": "software-knowledge-base",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal wiki-style knowledge base managed through agent-harness plugins (Claude Code / Codex / Qoder / WorkBuddy / Trae / dsh).",
+  "description": "Personal software knowledge base for Claude Code: markdown wiki + memory injection + recall + auto-distillation + evaluation.",
   "type": "module",
   "bin": {
     "kb": "./dist/cli.js"
@@ -20,8 +20,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "demo": "node scripts/demo.mjs",
-    "eval": "node scripts/eval.mjs && node scripts/eval-heldout.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "kb:lint": "py -3 -X utf8 tools/kb_lint.py",
+    "kb:eval": "node tools/kb_eval.mjs",
+    "kb:maintenance": "node tools/kb_maintenance.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
@@ -31,14 +33,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/luoqing192-sketch/knowledge-base-harness.git"
+    "url": "https://git.hairoutech.com/luoqing/software_knowledge_base.git"
   },
   "keywords": [
     "knowledge-base",
     "wiki",
-    "agent",
     "claude-code",
-    "codex",
     "mcp",
     "markdown",
     "memory"

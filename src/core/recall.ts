@@ -30,6 +30,28 @@ export function recall(store: KbStore, query: string, opts: RecallOptions = {}):
   if (qtokens.length === 0) return [];
   const memoryPrefix = store.memoryRelDir();
 
+  // Document frequency over the whole wiki so rare tokens (error codes, commit-like
+  // numbers, product codes) outrank common wording like "容器" / "返回".
+  const entries = Object.values(index.entries);
+  const hayCache = new Map<string, string>();
+  const hayOf = (rel: string, meta: (typeof entries)[number]['meta']): string => {
+    let h = hayCache.get(rel);
+    if (h === undefined) {
+      h = `${meta.frontmatter.title} ${meta.frontmatter.summary} ${meta.frontmatter.tags.join(' ')} ${meta.text}`.toLowerCase();
+      hayCache.set(rel, h);
+    }
+    return h;
+  };
+  const df = new Map<string, number>();
+  for (const t of qtokens) {
+    let c = 0;
+    for (const entry of entries) {
+      if (hayOf(entry.path, entry.meta).includes(t)) c++;
+    }
+    df.set(t, c);
+  }
+  const rareLimit = Math.max(3, Math.ceil(entries.length * 0.02));
+
   const scored: Scored[] = [];
   for (const entry of Object.values(index.entries)) {
     const rel = entry.path;
@@ -51,8 +73,19 @@ export function recall(store: KbStore, query: string, opts: RecallOptions = {}):
     const depthPenalty = Math.min(meta.frontmatter.level, 5) * 0.05;
     const indexPenalty = isIndex ? 0.25 : 0;
 
+    let rareBoost = 0;
+    const hay = hayOf(rel, meta);
+    for (const t of qtokens) {
+      // Only code-like tokens (must contain a digit) get the rarity boost; plain
+      // English words stay on the normal lexical scale so existing routing is stable.
+      if (!/^(?=.*\d)[a-z0-9_.\-]{3,}$/.test(t)) continue;
+      const count = df.get(t) ?? 0;
+      if (count === 0 || count > rareLimit) continue;
+      if (hay.includes(t)) rareBoost += 3.0;
+    }
+
     const score =
-      titleScore + summaryScore + tagScore + headingScore + bodyScore + exactBoost -
+      titleScore + summaryScore + tagScore + headingScore + bodyScore + exactBoost + rareBoost -
       depthPenalty - indexPenalty;
 
     if (score < minScore) continue;

@@ -81,6 +81,11 @@ export function parseDoc(source: string, opts: ParseOptions = {}): ParsedDoc {
   return { frontmatter: fm, titleLine, preamble: trimBlank(preamble), sections };
 }
 
+const KNOWN_FRONTMATTER = new Set([
+  'id', 'title', 'summary', 'tags', 'level', 'parent', 'created', 'updated',
+  'revision', 'confidence', 'absorbedInto', 'derivedFrom', 'paths',
+]);
+
 function normaliseFrontmatter(
   raw: Record<string, unknown>,
   titleLine: string | null,
@@ -89,6 +94,13 @@ function normaliseFrontmatter(
   opts: ParseOptions,
 ): DocFrontmatter {
   const relPath = opts.relPath ?? 'index.md';
+  const extra: Record<string, string | number | boolean | string[]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (KNOWN_FRONTMATTER.has(k)) continue;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || Array.isArray(v)) {
+      extra[k] = v as string | number | boolean | string[];
+    }
+  }
   const headingTitle = titleLine ? titleLine.replace(/^#\s+/, '').trim() : '';
   const title = asString(raw['title']) || headingTitle || derivedTitle(relPath);
   const tags = asStringArray(raw['tags']);
@@ -112,6 +124,7 @@ function normaliseFrontmatter(
     ...(asString(raw['absorbedInto']) ? { absorbedInto: asString(raw['absorbedInto']) } : {}),
     ...(asString(raw['derivedFrom']) ? { derivedFrom: asString(raw['derivedFrom']) } : {}),
     ...(asStringArray(raw['paths']).length > 0 ? { paths: asStringArray(raw['paths']) } : {}),
+    ...(Object.keys(extra).length > 0 ? { extra } : {}),
   };
 }
 
@@ -233,6 +246,7 @@ export function frontmatterToMap(fm: DocFrontmatter): Record<string, string | nu
     ...(fm.absorbedInto ? { absorbedInto: fm.absorbedInto } : {}),
     ...(fm.derivedFrom ? { derivedFrom: fm.derivedFrom } : {}),
     ...(fm.paths && fm.paths.length > 0 ? { paths: fm.paths } : {}),
+    ...(fm.extra ?? {}),
   };
 }
 

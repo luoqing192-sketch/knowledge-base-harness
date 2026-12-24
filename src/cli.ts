@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { KbEngine } from './core/engine.js';
 import { loadConfig, writeConfig, findProjectRoot, DEFAULT_CONFIG } from './core/config.js';
 import { summariseIssues } from './core/lint.js';
-import { ADAPTERS, getAdapter } from './adapters/index.js';
+import { getAdapter } from './adapters/index.js';
 import { applyArtifact } from './adapters/apply.js';
 import { type AdapterContext, type HarnessId, type InstallOptions, type KbHookEvent } from './adapters/types.js';
 import { type MemoryOp } from './core/types.js';
@@ -129,7 +129,8 @@ function cmdInstall(args: string[]): void {
   const pos = positionals(args);
   const root = projectRoot(process.cwd());
   const ctx = adapterContext(root);
-  const targets = pos.length > 0 ? pos : ADAPTERS.map((a) => a.id);
+  // Active support is Claude Code; other adapters stay in the codebase for later.
+  const targets = pos.length > 0 ? pos : ['claude-code'];
   const e = engine(root);
   e.init();
 

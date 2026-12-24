@@ -76,7 +76,7 @@ describe('transcript readers', () => {
 
   it('derives the Claude Code project slug from a cwd', () => {
     // Claude Code names project dirs by replacing path separators with dashes.
-    expect(slugOfCwd('D:\\luoqing_proj\\wes')).toBe('D--luoqing_proj-wes');
+    expect(slugOfCwd('D:\\work\\demo-wes')).toBe('D--work-demo-wes');
     expect(slugOfCwd('/home/me/proj')).toBe('-home-me-proj');
   });
 });

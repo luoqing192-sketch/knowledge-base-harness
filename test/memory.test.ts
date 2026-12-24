@@ -41,7 +41,7 @@ describe('memory layout', () => {
 
   it('puts memory above recall in the injected block', () => {
     const e = sb.engine;
-    e.applyMemory('memory', [{ action: 'add', content: '仓库根目录固定是 D:\\luoqing_proj' }]);
+    e.applyMemory('memory', [{ action: 'add', content: '仓库根目录固定是 D:\\work\\demo' }]);
     e.addManualConclusions(['确认了：库存扣减必须走 updateStock 唯一入口 (commit abc1234)']);
     const res = e.onPrompt('claude-code', '库存扣减怎么改', sb.root);
     expect(res.context.indexOf('Long-term memory')).toBeLessThan(res.context.indexOf('Knowledge base hits'));
@@ -51,13 +51,13 @@ describe('memory layout', () => {
 describe('memory operations', () => {
   it('adds, patches and removes entries', () => {
     const mem: MemoryStore = sb.engine.memory;
-    expect(mem.apply('memory', [{ action: 'add', content: '项目根目录是 D:\\luoqing_proj', section: '环境' }]).ok).toBe(true);
+    expect(mem.apply('memory', [{ action: 'add', content: '项目根目录是 D:\\work\\demo', section: '环境' }]).ok).toBe(true);
 
     let view = mem.read('memory');
     expect(view.entries).toHaveLength(1);
     expect(view.entries[0]!.section).toBe('环境');
 
-    expect(mem.apply('memory', [{ action: 'patch', old_text: 'D:\\luoqing_proj', content: 'D:\\proj' }]).ok).toBe(true);
+    expect(mem.apply('memory', [{ action: 'patch', old_text: 'D:\\work\\demo', content: 'D:\\proj' }]).ok).toBe(true);
     view = mem.read('memory');
     expect(view.entries[0]!.text).toContain('D:\\proj');
 

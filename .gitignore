@@ -1,16 +1,30 @@
+# dependencies / build
 node_modules/
 dist/
-*.log
+__pycache__/
+*.pyc
 
-# editor state
+# personal knowledge & content (never commit)
+knowledge/
+assets/
+archive/
+.obsidian/
+.kb/
+eval/.data/
+eval/results/*
+!eval/results/.gitkeep
+eval/INCIDENTS.md
+eval/cases/incidents.jsonl
+eval/cases/retrieval.jsonl
+eval/cases/gate.jsonl
+# keep only placeholder files under eval/cases
+!eval/cases/.gitkeep
+
+# local config (copy from example if you customize)
+kb.config.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
 .idea/
 .vscode/
-
-# runtime state: sessions, index cache, stats, locks, quarantine
-.kb/
-
-# a wiki created by running the tool in this repo is not part of the project
-knowledge/
-
-# the wiki itself is meant to be versioned; only local overrides are ignored
-kb.config.local.json

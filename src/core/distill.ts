@@ -176,6 +176,18 @@ export function judgeConclusion(raw: string, opts: { explicit?: boolean } = {}):
   if (decided.length > 0 || weakDecided.length > 0 || hasRevision) {
     return { accepted: true, confidence: 'medium', reason: 'explicit decision or rule', signals };
   }
+  // A symptom plus its cause ("那个报错是端口没开") is a settled diagnosis even
+  // without a decision marker. Fed back from gate case g-006 (kb/eval/cases).
+  const symptom = /(报错|失败|异常|超时|卡住|不通|拒单|重复|不一致|冲突|溢出|错误码|报\s*\d{3})/.exec(text);
+  const cause = /(是因为|原因是|由于|导致|说明|是.{0,8}(?:没|未|不|问题|引起|导致))/.exec(text);
+  if (symptom && cause && tokenCount >= 4) {
+    return {
+      accepted: true,
+      confidence: 'medium',
+      reason: 'explained symptom',
+      signals: [...signals, `symptom:${symptom[1]}`, 'explanation'],
+    };
+  }
   if (evidence && tokenCount >= 8) {
     return { accepted: true, confidence: 'medium', reason: 'concrete evidence', signals };
   }
@@ -193,7 +205,7 @@ export function isAccepted(v: CandidateVerdict, min: Confidence): boolean {
 
 // ---------------------------------------------------------------- extraction
 
-const NOTE_PREFIX = /^\s*(?:kb[:\s]|知识库[：:]\s*|结论[：:]\s*|conclusion[：:]\s*)/i;
+const NOTE_PREFIX = /^\s*(?:[-*+]\s+)?(?:kb[:：\s]|知识库[：:]\s*|结论[：:]\s*|conclusion[：:]\s*)/i;
 
 export interface ExtractedConclusion {
   text: string;
@@ -243,18 +255,26 @@ export function distillTranscript(
 
   for (const msg of messages) {
     if (msg.role === 'system') continue;
+    // Explicit declarations (`kb: ...` / `结论：...`) are authoritative and are
+    // accepted from both sides of the conversation.
     const notes = extractExplicitNotes(msg.text);
     for (const n of notes) push(n.text, 'note', n.confidence, n.evidence);
 
+    // Implicit prose distillation is limited to the USER's messages. Assistant
+    // replies are long explanations full of code paths and words like "修复" /
+    // "确认" — scraping them produced hundreds of junk `_medium_` bullets and
+    // random root pages. The assistant's settled conclusions arrive either via
+    // `kb: ...` lines (handled above), MCP `kb_note`, or an explicit user line.
+    if (msg.role !== 'user') continue;
     const sentences = msg.text.split(SENTENCE_SPLIT).map((s) => s.trim()).filter(Boolean);
     for (const sentence of sentences) {
       if (sentence.length < 12 || sentence.length > 400) continue;
+      if (/^(?:[|│├└>#*`\[]|[-+]\s)/.test(sentence)) continue;
       if (/^(所以|那么|但是|如果|假设|比如)/.test(sentence) && !sentence.includes('结论')) {
         continue;
       }
       const verdict = judgeConclusion(sentence);
-      if (verdict.confidence === 'low') continue;
-      if (msg.role === 'user' && verdict.confidence !== 'high') continue;
+      if (verdict.confidence !== 'high') continue;
       push(sentence, 'transcript', verdict.confidence, verdict.signals.includes('evidence') ? 'inline' : undefined);
     }
   }

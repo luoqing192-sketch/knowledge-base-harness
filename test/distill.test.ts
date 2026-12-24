@@ -99,6 +99,24 @@ describe('transcript distillation', () => {
     const messages = [{ role: 'assistant' as const, text: '大约就是这样，你可以看看。' }];
     expect(distillTranscript(messages)).toHaveLength(0);
   });
+
+  it('does not scrape arbitrary assistant prose, even with code evidence', () => {
+    const messages = [{
+      role: 'assistant' as const,
+      text: '已修复。确认根因是 `gateway-service-core` 的配置加载顺序，实测延迟从 8s 降到 200ms。',
+    }];
+    expect(distillTranscript(messages)).toHaveLength(0);
+  });
+
+  it('accepts explicit kb: lines from assistant replies', () => {
+    const messages = [{
+      role: 'assistant' as const,
+      text: '总结如下：\nkb: 实测启动 WES 需要设置 MOCK_ESS=on (commit 4e871a50bb)',
+    }];
+    const out = distillTranscript(messages);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.source).toBe('note');
+  });
 });
 
 describe('noise filter', () => {
