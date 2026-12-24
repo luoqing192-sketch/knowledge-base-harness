@@ -41,6 +41,7 @@ Claude Code hooks ──► 引擎（dist/cli.js）
    - 显式通道优先：`kb_note` 工具、回复或提问中的 `kb: ...` / `结论：...`；
    - transcript 自动蒸馏只接受「用户消息中的高置信结论」和「显式标记行」，不抓取助手长回复里的普通叙述；
    - 结论级去重、矛盾取代（旧条目划线保留）、路由复用已有页面、页面超限自动压缩/归档；
+   - **记忆自动更新**：会话结束时把少量高置信、看起来像环境事实/规则/偏好的结论自动追加到 `memory/MEMORY.md` 或 `USER.md`（`autoMemory: true`，受字符预算约束）；
    - 被取代的旧稿移入 `knowledge/_archive/superseded/` 并标 `status: superseded`，召回自动跳过。
 
 4. **评测与演化层** `eval/`
@@ -59,7 +60,8 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 │  ├─ kb_lint.py         # frontmatter 词表、目录索引、断链、近重复校验
 │  ├─ kb_eval.mjs        # 回归评测
 │  ├─ kb_incident.mjs    # 线上问题沉淀为用例
-│  ├─ kb_maintenance.mjs # 后台维护（lint + eval + 清理临时会话）
+│  ├─ kb_maintenance.mjs # 后台维护（lint + eval + 清理临时文件）
+│  ├─ kb_task_status.mjs # 查看定时任务状态与最近维护结果
 │  ├─ kb_hook.mjs        # Claude Code hook 包装器
 │  ├─ kb.cmd / kb        # 命令行启动器
 │  └─ kb_maintenance.cmd # Windows 计划任务入口
@@ -68,7 +70,7 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 │  └─ cases/             # 个人用例目录（内容不入库）
 ├─ vocab.json?           # 实际文件：vocabulary.json —— 受控词表（可按团队定制）
 ├─ VOCABULARY.md         # 词表说明
-├─ kb.config.json        # 引擎配置（默认配置，可按需修改）
+├─ kb.config.example.json / kb.config.json  # 引擎配置
 ├─ package.json / package-lock.json / tsconfig.json / vitest.config.ts
 └─ .gitignore            # 忽略个人知识、附件、运行时数据和构建产物
 ```
@@ -77,7 +79,7 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 
 ## 2. 配置文件
 
-`kb.config.json`（仓库自带默认配置，可按需修改）：
+`kb.config.json`（示例见同目录 `kb.config.example.json`）：
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -91,6 +93,7 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 | `snippetHitCount` / `indexHitCount` | `2` / `4` | 召回片段数 / 标题摘要数 |
 | `minRecallScore` | `1.5` | 召回最低分，低于该值不注入 |
 | `pathRecall` | `true` | 是否开启文件路径召回（依赖页面 `paths:`） |
+| `autoMemory` | `true` | 会话结束时自动把高置信的持久结论写入常驻记忆 |
 
 ## 3. 使用 SOP
 
@@ -101,8 +104,10 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 npm install
 npm run build
 
-# 生成知识库骨架和常驻记忆（kb.config.json 已在仓库中）
+# 生成知识库骨架和常驻记忆
 node dist/cli.js init
+# 如果还没有配置文件，可从示例复制：
+cp kb.config.example.json kb.config.json
 ```
 
 初始化后检查：
@@ -160,6 +165,7 @@ node dist/cli.js stats
 node dist/cli.js tree
 node dist/cli.js memory memory
 node dist/cli.js summary --dry-run
+node tools/kb_task_status.mjs       # 查看后台定时任务状态和最近结果
 
 # 整理（默认 dry-run，确认后再 --apply）
 node dist/cli.js curate
@@ -174,14 +180,16 @@ node tools/kb_maintenance.mjs
 
 ### 3.4 后台定时维护（可选）
 
-`tools/kb_maintenance.mjs` 每次运行：词表/lint 校验 → 回归评测 → 清理临时文件和过期会话，**不修改知识正文**；结果写到 `eval/results/maintenance-latest.json` 与 `maintenance.log`。
+`tools/kb_maintenance.mjs` 每次运行：词表/lint 校验 → 回归评测 → 只清理 `.kb/tmp` 临时文件；**不删除会话记录、Claude Code 对话记录或知识正文**。结果写到 `eval/results/maintenance-latest.json` 与 `maintenance.log`。
 
 Windows 计划任务示例（每天 09:30，路径按实际位置替换）：
 
 ```powershell
-schtasks /Create /SC DAILY /ST 09:30 /TN "KnowledgeBase-Maintenance" ^
+schtasks /Create /SC DAILY /ST 09:30 /TN "PersonalKB-Maintenance" ^
   /TR "<KB_ROOT>\tools\kb_maintenance.cmd" /F
-schtasks /Query /TN "KnowledgeBase-Maintenance" /V /FO LIST
+schtasks /Query /TN "PersonalKB-Maintenance" /V /FO LIST
+node tools/kb_task_status.mjs
+# 或者打开 Windows「任务计划程序」查看任务 PersonalKB-Maintenance
 ```
 
 Linux/macOS 可用 cron：
