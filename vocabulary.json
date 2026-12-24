@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "updated": "2026-12-24",
+  "description": "Controlled frontmatter vocabulary for knowledge/. Customize for your own domains; tools/kb_lint.py validates every leaf page.",
+  "types": [
+    "architecture",
+    "flow",
+    "source-trace",
+    "runbook",
+    "adr",
+    "moc",
+    "session-note",
+    "template",
+    "reference"
+  ],
+  "domains": [
+    "general",
+    "backend",
+    "frontend",
+    "infra",
+    "data",
+    "dev-env",
+    "operations",
+    "architecture",
+    "business",
+    "career"
+  ],
+  "statuses": [
+    "active",
+    "verified",
+    "draft",
+    "partial",
+    "superseded",
+    "deprecated"
+  ],
+  "type_map": {},
+  "status_map": {},
+  "domain_map": {}
+}

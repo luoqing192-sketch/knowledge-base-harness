@@ -1,0 +1,30 @@
+# dependencies / build
+node_modules/
+dist/
+__pycache__/
+*.pyc
+
+# personal knowledge & content (never commit)
+knowledge/
+assets/
+archive/
+.obsidian/
+.kb/
+eval/.data/
+eval/results/*
+!eval/results/.gitkeep
+eval/INCIDENTS.md
+eval/cases/incidents.jsonl
+eval/cases/retrieval.jsonl
+eval/cases/gate.jsonl
+# keep only placeholder files under eval/cases
+!eval/cases/.gitkeep
+
+# local config (copy from example if you customize)
+kb.config.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,2 +1,250 @@
-# software_knowledge_base
+# Software Knowledge Base — Claude Code 个人知识库方案
 
+一个可复用的个人 / 团队知识库解决方案：**Markdown wiki + 常驻记忆 + 按需召回 + 对话后自动蒸馏 + 质量门控 + 评测回灌**。
+它以本地知识库目录为中心运行，当前接入 **Claude Code**；其它 agent 的适配器接口在执行层保留，后续可按需接入。
+
+> 设计原则：**知识本身是个人的，能力是通用的**。`knowledge/`、`assets/`、`archive/`、`eval/cases/` 等属于每个人自己的沉淀，不纳入版本库；版本库只保存引擎源码、工具、模板和文档。
+
+## 1. 整体架构原理
+
+```
+用户提问
+  │
+  ▼
+Claude Code hooks ──► 引擎（dist/cli.js）
+  │                    ├─ SessionStart：注册会话
+  │                    ├─ UserPromptSubmit：
+  │                    │    ├─ 注入常驻记忆（MEMORY.md / USER.md，有字符预算）
+  │                    │    └─ 按问题检索知识库，分层注入（片段 → 标题摘要 → 可读路径）
+  │                    ├─ PostToolUse：按页面 paths: 做文件路径召回
+  │                    ├─ PreCompact：压缩上下文前先落盘已明确的结论
+  │                    └─ Stop / SessionEnd：读 transcript → 结论门控 → 路由 → 合并/取代
+  │
+  ▼
+回答并继续工作（需要时可以调用 MCP kb_note / kb_query 等工具）
+```
+
+### 1.1 四层结构
+
+1. **常驻记忆层** `knowledge/memory/`
+   - `MEMORY.md`：环境、工具路径、长期约定等每轮都要用的事实；
+   - `USER.md`：用户画像、沟通偏好；
+   - 每轮注入、硬字符预算（默认 4000 / 2000 字），超预算拒绝写入，需要先腾挪。
+
+2. **按需召回层** `knowledge/**/*.md`
+   - 词法召回（中英 bigram + 稀有编号 token 加权），不依赖向量库、离线可用；
+   - 三层渐进式披露：目录索引只列链接 → 命中页给标题+摘要 → 高相关页给摘要片段；
+   - 低于 `minRecallScore` 的结果直接丢弃，避免闲聊触发知识注入。
+
+3. **写入与自维护层**（对话结束时自动执行）
+   - 结论门控 `judgeConclusion`：只收已确认 / 实测 / 修复 / 有证据的结论；拒收问句、模糊限定、试探、纯告诫、闲聊；
+   - 显式通道优先：`kb_note` 工具、回复或提问中的 `kb: ...` / `结论：...`；
+   - transcript 自动蒸馏只接受「用户消息中的高置信结论」和「显式标记行」，不抓取助手长回复里的普通叙述；
+   - 结论级去重、矛盾取代（旧条目划线保留）、路由复用已有页面、页面超限自动压缩/归档；
+   - 被取代的旧稿移入 `knowledge/_archive/superseded/` 并标 `status: superseded`，召回自动跳过。
+
+4. **评测与演化层** `eval/`
+   - 检索回归（expect / forbid）、结论门控回归（accept / reject）、线性脆弱步骤检查；
+   - 线上误触发、漏读参考文件、重复返工等问题沉淀为用例，驱动规则或脚本改进。
+
+### 1.2 仓库目录（通用能力）
+
+```
+.
+├─ src/                  # 引擎源码（TypeScript：core / adapters / mcp / cli）
+├─ dist/                 # 编译产物（运行时由 npm run build 生成，不入库）
+├─ test/                 # 引擎单元测试
+├─ scripts/              # 开发辅助脚本
+├─ tools/
+│  ├─ kb_lint.py         # frontmatter 词表、目录索引、断链、近重复校验
+│  ├─ kb_eval.mjs        # 回归评测
+│  ├─ kb_incident.mjs    # 线上问题沉淀为用例
+│  ├─ kb_maintenance.mjs # 后台维护（lint + eval + 清理临时会话）
+│  ├─ kb_hook.mjs        # Claude Code hook 包装器
+│  ├─ kb.cmd / kb        # 命令行启动器
+│  └─ kb_maintenance.cmd # Windows 计划任务入口
+├─ eval/
+│  ├─ README.md          # 评测与事故回灌 SOP
+│  └─ cases/             # 个人用例目录（内容不入库）
+├─ vocab.json?           # 实际文件：vocabulary.json —— 受控词表（可按团队定制）
+├─ VOCABULARY.md         # 词表说明
+├─ kb.config.json        # 引擎配置（默认配置，可按需修改）
+├─ package.json / package-lock.json / tsconfig.json / vitest.config.ts
+└─ .gitignore            # 忽略个人知识、附件、运行时数据和构建产物
+```
+
+运行时数据写在 `知识库根目录/.kb/`（sessions / cache / stats / tmp / quarantine），不进入 `knowledge/`；`knowledge/` 只允许 `.md` 文件。
+
+## 2. 配置文件
+
+`kb.config.json`（仓库自带默认配置，可按需修改）：
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `kbRoot` | `knowledge` | wiki 根目录 |
+| `dataDir` | `.kb` | 运行时目录 |
+| `memoryDir` | `knowledge/memory` | 常驻记忆目录 |
+| `maxPageBytes` / `targetPageBytes` | `80000` / `60000` | 单页硬上限与目标大小 |
+| `maxDepth` | `5` | 目录最大深度 |
+| `minConclusionConfidence` | `medium` | 低于该置信度的结论不入库 |
+| `memoryCharLimit` / `userCharLimit` | `4000` / `2000` | 常驻记忆字符预算 |
+| `snippetHitCount` / `indexHitCount` | `2` / `4` | 召回片段数 / 标题摘要数 |
+| `minRecallScore` | `1.5` | 召回最低分，低于该值不注入 |
+| `pathRecall` | `true` | 是否开启文件路径召回（依赖页面 `paths:`） |
+
+## 3. 使用 SOP
+
+### 3.1 首次初始化
+
+```bash
+# 前置：Node.js >= 18.18，Python 3（用于 kb_lint.py）
+npm install
+npm run build
+
+# 生成知识库骨架和常驻记忆（kb.config.json 已在仓库中）
+node dist/cli.js init
+```
+
+初始化后检查：
+
+```bash
+node dist/cli.js tree
+node dist/cli.js doctor
+py -3 -X utf8 tools/kb_lint.py      # Linux/macOS 用 python3
+```
+
+### 3.2 接入 Claude Code
+
+1. 在**项目根目录**的 `.claude/settings.json` 中配置 hooks。命令里的路径按实际知识库根目录填写（下面用 `<KB_ROOT>` 表示），统一走 `tools/kb_hook.mjs`，由它设置 `KB_CONFIG / KB_ROOT / KB_DATA_DIR`：
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code start", "timeout": 30}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code prompt", "timeout": 30}]}],
+    "PostToolUse": [{"matcher": "Read|Write|Edit|MultiEdit", "hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code file", "timeout": 30}]}],
+    "PreCompact": [{"hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code compact", "timeout": 30}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code stop", "timeout": 30}]}],
+    "SessionEnd": [{"matcher": "clear|logout|prompt_input_exit|other", "hooks": [{"type": "command", "command": "node <KB_ROOT>/tools/kb_hook.mjs claude-code end", "timeout": 30}]}]
+  }
+}
+```
+
+2. 在项目根目录创建 `.mcp.json`，注册项目级 `kb` MCP：
+
+```json
+{
+  "mcpServers": {
+    "kb": {
+      "command": "node",
+      "args": ["<KB_ROOT>/dist/cli.js", "mcp"],
+      "env": {
+        "KB_CONFIG": "<KB_ROOT>/kb.config.json",
+        "KB_ROOT": "<KB_ROOT>/knowledge",
+        "KB_DATA_DIR": "<KB_ROOT>/.kb"
+      }
+    }
+  }
+}
+```
+
+3. 重新打开 Claude Code，首次按提示批准项目级 `kb` MCP（或在 `/mcp` 中启用）。hooks 生效后，每轮提问会自动注入常驻记忆和召回结果；对话结束时自动更新知识库。
+
+4. 在项目的 `CLAUDE.md` 中加规则，告诉 AI 先查知识库、结论用 `kb_note` 或 `kb: ...` 落库。仓库的 `README` 只描述通用接入方式，具体规则由使用者按项目维护。
+
+### 3.3 日常维护
+
+```bash
+# 查看
+node dist/cli.js stats
+node dist/cli.js tree
+node dist/cli.js memory memory
+node dist/cli.js summary --dry-run
+
+# 整理（默认 dry-run，确认后再 --apply）
+node dist/cli.js curate
+node dist/cli.js promote-memory
+node dist/cli.js demote
+
+# 质量检查
+py -3 -X utf8 tools/kb_lint.py        # Linux/macOS: python3 tools/kb_lint.py
+node tools/kb_eval.mjs
+node tools/kb_maintenance.mjs
+```
+
+### 3.4 后台定时维护（可选）
+
+`tools/kb_maintenance.mjs` 每次运行：词表/lint 校验 → 回归评测 → 清理临时文件和过期会话，**不修改知识正文**；结果写到 `eval/results/maintenance-latest.json` 与 `maintenance.log`。
+
+Windows 计划任务示例（每天 09:30，路径按实际位置替换）：
+
+```powershell
+schtasks /Create /SC DAILY /ST 09:30 /TN "KnowledgeBase-Maintenance" ^
+  /TR "<KB_ROOT>\tools\kb_maintenance.cmd" /F
+schtasks /Query /TN "KnowledgeBase-Maintenance" /V /FO LIST
+```
+
+Linux/macOS 可用 cron：
+
+```cron
+30 9 * * * cd <KB_ROOT> && /usr/bin/node tools/kb_maintenance.mjs >> <KB_ROOT>/eval/results/maintenance.log 2>&1
+```
+
+### 3.5 评测与事故回灌
+
+```bash
+# 漏读参考文件
+node tools/kb_incident.mjs add --kind missed-reference \
+  --query "<当时的问题>" --expect <应命中的笔记路径> --note "<漏读经过>"
+
+# 误触发（闲聊或无关问题注入知识）
+node tools/kb_incident.mjs add --kind false-trigger \
+  --query "<当时的问题>" --forbid "<域目录>/" --note "<误触发经过>"
+
+# 重复返工
+node tools/kb_incident.mjs add --kind rework \
+  --query "<当时的问题>" --expect <正本笔记路径> --note "<返工经过>"
+
+# 门控误判
+node tools/kb_incident.mjs add --kind gate \
+  --text "<被误写的结论>" --expected reject --note "<经过>"
+
+# 脆弱手工步骤 → 脚本化
+node tools/kb_incident.mjs add --kind fragile-step \
+  --note "<手工步骤说明>" --script tools/kb_lint.py
+
+node tools/kb_eval.mjs
+node tools/kb_incident.mjs list
+```
+
+用例格式和详细流程见 `eval/README.md`。原则：**能规则化的改规则**（`src/core/distill.ts` 的 `judgeConclusion`、`src/core/recall.ts`、`kb.config.json`），**能脚本化的改脚本**（落到 `tools/`），改完重建 `dist/` 并跑单测与 `kb_eval`。
+
+### 3.6 扩展其它 agent
+
+引擎执行层不绑定具体 harness：`src/adapters/` 通过适配器把不同 agent 的事件翻译成统一的 `start / prompt / file / compact / stop / end / note`，核心逻辑在 `src/core/engine.ts`。
+当前默认只启用 Claude Code（`install` 默认目标为 `claude-code`）；后续接入其他 agent 时，实现对应 adapter 并在 `src/adapters/index.ts` 注册即可，核心行为不在适配器分支中重复实现。
+
+## 4. 设计原则摘要
+
+- **有结论才写**：所有写入先过门控，宁可漏记也不写入错误结论。
+- **分层注入、按需展开**：常驻记忆小而稳；知识库按问题召回，不整库加载。
+- **渐进式披露**：索引 → 摘要 → 片段 → 完整笔记；`_archive/` 不进入召回。
+- **不删除只留痕**：矛盾结论划线取代；被取代旧稿归档并标 `superseded`。
+- **数据与能力分离**：引擎、工具、模板、SOP 进版本库；个人 `knowledge/`、附件、归档、个人评测用例不入库。
+- **可观测、可回归**：所有自动写库动作都有门控和评测用例；线上问题沉淀为 `kb_incident` 用例，驱动规则/脚本演进。
+
+## 5. 开发与测试
+
+```bash
+npm run typecheck
+npm run build
+npm test            # vitest 全部用例
+npm run demo        # 端到端演示（临时目录中跑 init → 写入 → 评测）
+```
+
+## 6. 已知边界
+
+- 召回是词法召回 + 手写用例，不是语义向量检索；知识规模到数千级时可再加一层向量召回。
+- 自动蒸馏默认保守：助手回复中的普通叙述不会自动入库，需要显式 `kb: ...` / `kb_note`，或用户高置信陈述。
+- `tools/kb_migrate.py` 不属于通用能力，不随本仓库分发；从已有笔记迁移时请按自身结构另写一次性导入脚本。
+- 运行时 hooks 出错会静默退出，不打断 Claude Code 会话；排查可设 `KB_HOOK_VERBOSE=1`。
