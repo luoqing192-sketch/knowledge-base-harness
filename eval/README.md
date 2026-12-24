@@ -15,7 +15,7 @@
 
 ## 运行
 
-后台定时任务 `PersonalKB-Maintenance` 每天 09:30 调用 `tools/kb_maintenance.mjs`，执行下面的 eval/lint 并清理临时会话；结果见 `results/maintenance-latest.json` / `maintenance.log`。
+后台定时任务 `PersonalKB-Maintenance` 每天 09:30 调用 `tools/kb_maintenance.mjs`，执行下面的 eval/lint 并只清理 `.kb/tmp` 临时文件（不删会话/对话记录）；结果见 `results/maintenance-latest.json` / `maintenance.log`。
 
 ```bash
 node tools/kb_eval.mjs     # = 检索 + 门控 + kb_lint + fragile-step；有失败退出码 1
