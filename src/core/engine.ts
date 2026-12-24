@@ -42,6 +42,7 @@ import {
   findPromotableMemory,
   recordRecall,
   renderEvolutionReport,
+  recordAdoption,
   type EvolutionReport,
 } from './evolve.js';
 import { collapseWhitespace, isoNow, truncate } from './text.js';
@@ -336,6 +337,11 @@ export class KbEngine {
     let summary: UpsertSummary | null = null;
     let evolution: EvolutionReport | null = null;
     let demoted: DemoteResult[] = [];
+    const hitPaths = new Set<string>();
+    for (const p of state?.prompts ?? []) {
+      for (const h of p.hitPaths ?? []) hitPaths.add(h);
+    }
+    const adoptedPaths: string[] = [];
     if (!opts.dryRun && accepted.length > 0) {
       const routed: RoutedConclusion[] = routeConclusions(this.store, accepted);
       summary = applyRoutedConclusions(this.store, routed);
@@ -350,6 +356,18 @@ export class KbEngine {
           this.stats.bump(r.path, 'contradictions');
           void s;
         }
+      }
+      // Adoption proxy: a page that was recalled during this session and then
+      // written to by it. This feeds the `adopted` stat used by pageWeight.
+      for (const r of summary.results) {
+        if (hitPaths.has(r.path) && !adoptedPaths.includes(r.path)) adoptedPaths.push(r.path);
+      }
+      if (adoptedPaths.length > 0) recordAdoption(this.stats, adoptedPaths);
+      if (state) {
+        this.sessions.mutate(() => {
+          state.adoptedPaths = [...new Set([...(state.adoptedPaths ?? []), ...adoptedPaths])];
+          this.sessions.save(state);
+        });
       }
       // Keep the pages this session touched readable: a page that grew a long
       // detail section hands it to a reference page, staying lossless and

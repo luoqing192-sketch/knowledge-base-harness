@@ -111,10 +111,7 @@ export function recordRecall(stats: StatsStore, hits: RecallHit[]): void {
 }
 
 export function recordAdoption(stats: StatsStore, paths: string[]): void {
-  for (const p of paths) {
-    stats.bump(p, 'adopted');
-    stats.bump(p, 'writes');
-  }
+  for (const p of paths) stats.bump(p, 'adopted');
 }
 
 // ------------------------------------------------------------- supersession

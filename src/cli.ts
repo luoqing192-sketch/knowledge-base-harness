@@ -14,6 +14,7 @@ import { type MemoryOp } from './core/types.js';
 import { McpServer, serveStdio, readStdin } from './mcp/server.js';
 import { KB_TOOLS, callKbTool } from './mcp/tools.js';
 import { StatsStore } from './core/evolve.js';
+import { sessionHitSummaries } from './core/session.js';
 import { tryGetAdapter } from './adapters/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -86,6 +87,7 @@ const BOOLEAN_FLAGS = new Set([
   '--reset',
   '--help',
   '-h',
+  '--sessions',
 ]);
 
 function positionals(args: string[]): string[] {
@@ -410,7 +412,15 @@ function cmdTree(): void {
   out(e.tree());
 }
 
-function cmdStats(): void {
+function pct(n: number): string {
+  return `${(n * 100).toFixed(0)}%`;
+}
+
+function cmdStats(args: string[] = []): void {
+  if (flag(args, '--sessions')) {
+    cmdSessionStats(args);
+    return;
+  }
   const e = engine(process.cwd());
   const stats = new StatsStore(e.cfg.dataDir).load();
   const rows = Object.entries(stats.pages)
@@ -426,6 +436,57 @@ function cmdStats(): void {
       `${rel.padEnd(36).slice(0, 36)}  ${String(s.recalls).padStart(7)}  ${String(s.adopted).padStart(7)}  ${String(s.writes).padStart(6)}  ${s.lastRecall ?? '-'}`,
     );
   }
+}
+
+function cmdSessionStats(args: string[]): void {
+  const e = engine(process.cwd());
+  const sessions = sessionHitSummaries(path.join(e.cfg.dataDir, 'sessions')).filter((s) => s.prompts > 0);
+  const limitRaw = option(args, '--limit');
+  const limit = limitRaw ? Math.max(1, Number(limitRaw)) : 30;
+  const shown = sessions.slice(0, limit);
+  if (shown.length === 0) {
+    out('No session records yet.');
+    return;
+  }
+  out('session      date        prompts  hitP  hitRate  avgHits  hitPages  adopted  adoptRate');
+  for (const s of shown) {
+    out(
+      `${s.id.slice(0, 8).padEnd(12)} ${s.startedAt.slice(0, 10)}  ${String(s.prompts).padStart(7)}  ${String(s.hitPrompts).padStart(4)}  ${pct(s.hitRate).padStart(7)}  ${s.avgHits.toFixed(2).padStart(7)}  ${String(s.hitPages).padStart(8)}  ${String(s.adoptedPages).padStart(7)}  ${pct(s.adoptionRate).padStart(9)}`,
+    );
+  }
+  const totalPrompts = sessions.reduce((a, s) => a + s.prompts, 0);
+  const totalHit = sessions.reduce((a, s) => a + s.hitPrompts, 0);
+  const hitPages = new Set<string>();
+  const adoptedPages = new Set<string>();
+  for (const id of sessions.map((s) => s.id)) {
+    const raw = (() => {
+      try {
+        return fs.readFileSync(path.join(e.cfg.dataDir, 'sessions', `${id}.json`), 'utf8');
+      } catch {
+        return null;
+      }
+    })();
+    if (!raw) continue;
+    try {
+      const st = JSON.parse(raw) as {
+        prompts?: Array<{ hitPaths?: string[] }>;
+        touched?: string[];
+        adoptedPaths?: string[];
+      };
+      const hits = new Set<string>();
+      for (const p of st.prompts ?? []) for (const h of p.hitPaths ?? []) hits.add(h);
+      for (const h of hits) hitPages.add(h);
+      const touched = new Set(st.touched ?? []);
+      const adopted = st.adoptedPaths ?? [...hits].filter((h) => touched.has(h));
+      for (const a of adopted) adoptedPages.add(a);
+    } catch {
+      /* ignore corrupt session */
+    }
+  }
+  out('');
+  out(
+    `ALL sessions=${sessions.length} prompts=${totalPrompts} hitPrompts=${totalHit} hitRate=${pct(totalPrompts > 0 ? totalHit / totalPrompts : 0)} hitPages=${hitPages.size} adoptedPages=${adoptedPages.size} adoptRate=${pct(hitPages.size > 0 ? adoptedPages.size / hitPages.size : 0)}`,
+  );
 }
 
 function cmdSummary(args: string[]): void {
@@ -593,7 +654,7 @@ usage: kb <command> [options]
                        (--min-size N | --complete "<cmd reading stdin, printing JSON>")
   demote [page]        Move heavy detail sections into a live reference page
                        (--apply, --force, --min-chars N)
-  stats                Recall statistics per page
+  stats                Recall statistics per page (--sessions: per-session hit/adoption rates)
   tree                 Print the wiki tree
   doctor [--fix]       Lint the wiki; --fix quarantines stray files and rebuilds indices
   config [--reset]     Show resolved configuration
@@ -645,7 +706,7 @@ function main(): void {
     case 'demote':
       return cmdDemote(args);
     case 'stats':
-      return cmdStats();
+      return cmdStats(args);
     case 'tree':
     case 'ls':
       return cmdTree();
