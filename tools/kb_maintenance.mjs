@@ -5,9 +5,9 @@
  * 做三件事：
  *   1) 运行 kb_lint.py（词表 / 结构 / 断链 / 近重复）
  *   2) 运行 kb_eval.mjs（检索 + 门控 + lint + 脆弱步骤）
- *   3) 清理 kb/.kb 下的临时文件、超过 30 天的已结束会话；不修改知识正文
+ *   3) 只清理 kb/.kb/tmp 的临时文件；绝不删除会话记录 / 对话记录 / 知识正文
  *
- * 结果写 eval/results/maintenance-latest.json 并追加 maintenance.log。
+ * 结果写 kb/eval/results/maintenance-latest.json 并追加 maintenance.log。
  * 退出码：0 全部通过，1 有失败。
  */
 import fs from 'node:fs';
@@ -42,7 +42,7 @@ function py() {
 }
 
 // ---------------------------------------------------------------- cleanup
-const cleanup = { tmpFilesRemoved: 0, oldSessionsRemoved: 0, errors: [] };
+const cleanup = { tmpFilesRemoved: 0, errors: [] };
 
 function rmRecursive(p) {
   fs.rmSync(p, { recursive: true, force: true });
@@ -56,25 +56,6 @@ if (fs.existsSync(tmpDir)) {
       cleanup.tmpFilesRemoved++;
     } catch (e) {
       cleanup.errors.push(String(e.message || e));
-    }
-  }
-}
-
-const sessionsDir = path.join(KB, '.kb', 'sessions');
-const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-if (fs.existsSync(sessionsDir)) {
-  for (const name of fs.readdirSync(sessionsDir)) {
-    if (name === '.active.json' || !name.endsWith('.json')) continue;
-    const file = path.join(sessionsDir, name);
-    try {
-      const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const ended = s.status === 'ended' && s.endedAt ? Date.parse(s.endedAt) : NaN;
-      if (Number.isFinite(ended) && ended < cutoff) {
-        fs.unlinkSync(file);
-        cleanup.oldSessionsRemoved++;
-      }
-    } catch (e) {
-      cleanup.errors.push(`${name}: ${String(e.message || e)}`);
     }
   }
 }
@@ -123,7 +104,7 @@ const jsonPath = path.join(RESULTS, 'maintenance-latest.json');
 fs.writeFileSync(jsonPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
 fs.appendFileSync(
   path.join(RESULTS, 'maintenance.log'),
-  `${result.runAt} ${result.ok ? 'PASS' : 'FAIL'} lint=${lint.errors}e/${lint.warnings}w eval=${evalRun.ok ? 'ok' : 'fail'} tmp=${cleanup.tmpFilesRemoved} oldSessions=${cleanup.oldSessionsRemoved}\n`,
+  `${result.runAt} ${result.ok ? 'PASS' : 'FAIL'} lint=${lint.errors}e/${lint.warnings}w eval=${evalRun.ok ? 'ok' : 'fail'} tmp=${cleanup.tmpFilesRemoved}\n`,
   'utf8',
 );
 console.log(JSON.stringify(result, null, 2));

@@ -44,7 +44,7 @@ import {
   renderEvolutionReport,
   type EvolutionReport,
 } from './evolve.js';
-import { isoNow, truncate } from './text.js';
+import { collapseWhitespace, isoNow, truncate } from './text.js';
 
 export interface EngineOptions {
   cwd: string;
@@ -331,6 +331,8 @@ export class KbEngine {
     const { accepted, dropped: filteredOut } = this.filterAccepted(candidates);
     dropped.push(...filteredOut);
 
+    const autoMemory = !opts.dryRun ? this.autoUpdateMemory(accepted) : [];
+
     let summary: UpsertSummary | null = null;
     let evolution: EvolutionReport | null = null;
     let demoted: DemoteResult[] = [];
@@ -384,12 +386,39 @@ export class KbEngine {
       dropped: dropped.filter((d) => !d.reason.startsWith('would write')),
       summary,
       lint,
-    }) + (evolution ? '\n' + renderEvolutionReport(evolution) : '') +
+    }) + (autoMemory.length > 0
+      ? '\n  memory updated:\n' + autoMemory.map((m) => `    - ${m}`).join('\n')
+      : '') +
+      (evolution ? '\n' + renderEvolutionReport(evolution) : '') +
       (demoted.length > 0
         ? '\n' + demoted.map((d) => `  demoted ${d.page} detail → ${d.reference} (${d.bytesBefore}B → ${d.bytesAfter}B)`).join('\n')
         : '');
 
     return { sessionId, concluded: accepted, dropped, summary, report, lintErrors: errors, evolution };
+  }
+
+  /**
+   * Persist durable session conclusions into the always-injected memory store.
+   * Kept conservative: only explicit/high-confidence statements that look like
+   * environment facts, rules or preferences; at most two entries per session;
+   * respects the hard memory budget (skips silently when full).
+   */
+  private autoUpdateMemory(accepted: Conclusion[]): string[] {
+    if (!this.cfg.autoMemory) return [];
+    const DURABLE = /(必须|不能|不要|禁止|默认|约定|注意|优先|路径|环境|端口|版本|配置|习惯|偏好|喜欢|希望|用中文|沟通|工具|命令|目录|地址|账号)/;
+    const USER = /(用户|偏好|喜欢|习惯|希望|沟通|用中文)/;
+    const out: string[] = [];
+    for (const c of accepted) {
+      if (out.length >= 2) break;
+      if (c.confidence !== 'high' && c.source !== 'note' && c.source !== 'agent') continue;
+      const text = collapseWhitespace(c.text).replace(/^[-*+]\s+/, '').trim();
+      if (text.length < 8 || text.length > 160) continue;
+      if (!DURABLE.test(text)) continue;
+      const target: MemoryTarget = USER.test(text) ? 'user' : 'memory';
+      const res = this.memory.apply(target, [{ action: 'add', content: text, section: '自动记忆' }]);
+      if (res.ok) out.push(`${target}: ${text}`);
+    }
+    return out;
   }
 
   /**

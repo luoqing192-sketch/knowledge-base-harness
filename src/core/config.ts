@@ -42,6 +42,8 @@ export interface KbConfig {
   injectMemory: boolean;
   /** Warn when a store is this full, so the agent prunes before it is blocked. */
   memoryPressureThreshold: number;
+  /** Automatically append durable conclusions to MEMORY.md/USER.md at session end. */
+  autoMemory: boolean;
 
   /**
    * Three-tier injection. The top `snippetHitCount` pages are injected with body
@@ -75,6 +77,7 @@ export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> 
   userCharLimit: 2_000,
   injectMemory: true,
   memoryPressureThreshold: 0.85,
+  autoMemory: true,
   snippetHitCount: 2,
   indexHitCount: 4,
   pathRecall: true,

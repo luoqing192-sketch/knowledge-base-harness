@@ -18,5 +18,6 @@
   "snippetHitCount": 2,
   "indexHitCount": 4,
   "pathRecall": true,
-  "minRecallScore": 1.5
+  "minRecallScore": 1.5,
+  "autoMemory": true
 }
