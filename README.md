@@ -191,7 +191,9 @@ node tools/kb_maintenance.mjs
 3. 若有 lint error，用 Claude Agent SDK 起修复会话（工具 `Read/Write/Edit/Glob/Grep/Bash`，系统提示 `tools/kb_fix_prompt.md`，`maxTurns=40`、`maxBudgetUsd=3.0`、单轮 8 分钟超时），每轮修完重新 lint，循环直到 `errors=0` 或达到轮次上限（默认 5 轮，`--max-rounds=N` 覆盖）；归档只能 `mv` 到 `knowledge/_archive/superseded/`，禁止删正文、禁止改源码/配置、禁止 git commit；
 4. 运行回归评测 `kb_eval.mjs`（检索 + 门控 + lint + 脆弱步骤）；
 5. **所有轮次和评测结束后只发一条**飞书机器人消息（运行过程 + 每轮修复情况 + 最终 lint/健康统计/eval + Agent 结论）；配置在 `kb.feishu.local.json`（`webhook`/`secret`，已 gitignore）或环境变量 `KB_FEISHU_WEBHOOK` / `KB_FEISHU_SECRET`；签名用 `base64(HMAC-SHA256(timestamp + "\n" + secret, ""))`；
-6. 写 `eval/results/maintenance-latest.json` 并追加 `maintenance.log`。
+6. 写 `eval/results/agent-runs/<runAt>.json`（本次完整运行归档，含每轮 transcript/sessionId）、`eval/results/maintenance-latest.json` 并追加 `maintenance.log`。
+
+Agent SDK 会话记录查看位置：完整会话 JSONL 在 `CLAUDE_CONFIG_DIR\projects\D--luoqing-proj-kb\<session_id>.jsonl`（`persistSession: true`，`session_id` 见 `rounds[].agent.sessionId`）；每次运行归档在 `eval/results/agent-runs/`；最近摘要看 `eval/results/maintenance-latest.json` 或 `node tools/kb_task_status.mjs`。
 
 退出码 0 仅当最终 lint 0 error 且 eval 通过；`rounds` 记录每轮工具调用数/耗时/修复后 errors/结论。调试可用 `--no-agent` 跳过修复、`--no-feishu` 不发通知。
 
