@@ -15,7 +15,7 @@
 
 ## 运行
 
-后台定时任务 `PersonalKB-Maintenance` 每天 09:30 调用 `tools/kb_maintenance.mjs`，执行下面的 eval/lint 并只清理 `.kb/tmp` 临时文件（不删会话/对话记录）；结果见 `results/maintenance-latest.json` / `maintenance.log`。
+后台定时任务 `PersonalKB-Maintenance` 每天 09:30 调用 `tools/kb_maintenance.mjs`，执行 eval/lint（含断链 / 孤立页 / 未归档碎片健康统计）、只清理 `.kb/tmp` 临时文件（不删会话/对话记录），再用 Claude Agent SDK 按 `tools/kb_fix_prompt.md` 自动修复 lint error，直到清零或达到轮次上限，最后通过飞书机器人发送一条完整运行过程与结果；结果见 `results/maintenance-latest.json` / `maintenance.log`。
 
 ```bash
 node tools/kb_eval.mjs     # = 检索 + 门控 + kb_lint + fragile-step；有失败退出码 1

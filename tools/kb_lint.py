@@ -105,6 +105,7 @@ def main() -> int:
     ids: dict[str, str] = {}
     titles: dict[str, list[str]] = defaultdict(list)
     sigs: dict[str, set[str]] = {}
+    inbound: dict[str, set[str]] = defaultdict(set)
 
     for rel in sorted(md_files):
         know_rel = rel[len("knowledge/"):]
@@ -206,8 +207,11 @@ def main() -> int:
             res = resolve(file_part)
             if not res:
                 add("error", "broken-wikilink", rel, f"[[{target_part}]] 解析不到目标")
-            elif heading:
-                check_heading(res, heading, rel)
+            else:
+                if res != rel:
+                    inbound[res].add(rel)
+                if heading:
+                    check_heading(res, heading, rel)
 
         for m in MDLINK_RE.finditer(clean):
             bang, label, dest = m.group(1), m.group(2), m.group(3).strip()
@@ -226,8 +230,11 @@ def main() -> int:
             res = resolve(dec)
             if not res:
                 add("error", "broken-mdlink", rel, f"[{label}]({dec}) 解析不到目标")
-            elif heading:
-                check_heading(res, heading, rel)
+            else:
+                if res != rel:
+                    inbound[res].add(rel)
+                if heading:
+                    check_heading(res, heading, rel)
 
         # ---------- near-duplicate signature ----------
         if not is_index and not is_memory:
@@ -256,6 +263,44 @@ def main() -> int:
             if jac >= 0.55:
                 add("warning", "near-duplicate", f"{a} <> {b}", f"summary+小节标题相似度 {jac:.2f}，检查是否应合并/改成指针")
 
+    # ---------- health statistics: dead links / orphaned / unfiled fragments ----------
+    notes = [
+        r
+        for r in md_files
+        if posixpath.basename(r) != "index.md"
+        and not r.startswith("knowledge/memory/")
+        and "/_archive/" not in r
+    ]
+    index_files = {r for r in md_files if posixpath.basename(r) == "index.md"}
+
+    def is_root_stray(r: str) -> bool:
+        return r.count("/") == 1 and posixpath.basename(r) != "index.md"
+
+    orphaned = sorted(r for r in notes if not inbound.get(r))
+    index_linked = {r for r in notes if any(src in index_files for src in inbound.get(r, set()))}
+    unfiled = sorted(r for r in notes if is_root_stray(r) or r not in index_linked)
+    index_only = sorted(
+        r
+        for r in notes
+        if inbound.get(r) and all(src in index_files for src in inbound.get(r, set()))
+    )
+    dead_links = [
+        {"path": x["path"], "code": x["code"], "message": x["message"]}
+        for x in issues
+        if x["code"] in ("broken-wikilink", "broken-mdlink")
+    ]
+    health = {
+        "notes_checked": len(notes),
+        "dead_links": len(dead_links),
+        "orphaned": len(orphaned),
+        "unfiled": len(unfiled),
+        "index_only": len(index_only),
+        "dead_link_items": dead_links,
+        "orphaned_paths": orphaned,
+        "unfiled_paths": unfiled,
+        "index_only_paths": index_only,
+    }
+
     errors = sum(1 for x in issues if x["level"] == "error")
     warnings = sum(1 for x in issues if x["level"] == "warning")
     result = {
@@ -264,6 +309,7 @@ def main() -> int:
         "warnings": warnings,
         "by_code": dict(Counter(x["code"] for x in issues)),
         "issues": issues,
+        "health": health,
     }
     out = KB / "eval" / "results" / "lint.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -272,7 +318,11 @@ def main() -> int:
     if "--json" in sys.argv:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        print(f"kb_lint: {len(md_files)} md checked, errors={errors}, warnings={warnings}")
+        print(
+            f"kb_lint: {len(md_files)} md checked, errors={errors}, warnings={warnings}, "
+            f"dead_links={health['dead_links']}, orphaned={health['orphaned']}, "
+            f"unfiled={health['unfiled']}, index_only={health['index_only']}"
+        )
         for x in issues:
             if x["level"] == "error":
                 print(f"  ERROR [{x['code']}] {x['path']}: {x['message']}")

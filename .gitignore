@@ -22,6 +22,7 @@ eval/cases/gate.jsonl
 
 # local config (copy from example if you customize)
 kb.config.local.json
+kb.feishu.local.json
 
 # OS / editor
 .DS_Store
