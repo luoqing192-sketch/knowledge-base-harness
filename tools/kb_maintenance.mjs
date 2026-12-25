@@ -148,6 +148,7 @@ async function runAgentFixRound(round, lint) {
   const textParts = [];
   let resultInfo = null;
   let abortReason = null;
+  let sessionId = null;
 
   try {
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
@@ -168,13 +169,17 @@ async function runAgentFixRound(round, lint) {
           allowedTools: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash'],
           maxTurns: 40,
           maxBudgetUsd: 3.0,
-          persistSession: false,
+          // Persist the full SDK session transcript so the repair loop can be
+          // inspected afterwards: ~/.claude/projects/<slug>/<session_id>.jsonl
+          // (here CLAUDE_CONFIG_DIR/projects/D--luoqing-proj-kb/).
+          persistSession: true,
           systemPrompt: { type: 'custom', prompt: systemPrompt },
           abortController,
         },
       })) {
         if (m.type === 'system' && m.subtype === 'init') {
-          transcript.push(`init: model=${m.model || '?'} tools=${(m.tools || []).join('/')}`);
+          sessionId = m.session_id || sessionId;
+          transcript.push(`init: model=${m.model || '?'} tools=${(m.tools || []).join('/')} session=${sessionId || '?'}`);
         } else if (m.type === 'assistant') {
           for (const b of m.message?.content || []) {
             if (b.type === 'tool_use') {
@@ -187,7 +192,8 @@ async function runAgentFixRound(round, lint) {
             }
           }
         } else if (m.type === 'result') {
-          resultInfo = { subtype: m.subtype, numTurns: m.num_turns, totalCostUsd: m.total_cost_usd, isError: m.is_error };
+          sessionId = m.session_id || sessionId;
+          resultInfo = { subtype: m.subtype, numTurns: m.num_turns, totalCostUsd: m.total_cost_usd, isError: m.is_error, sessionId };
           if (typeof m.result === 'string' && m.result.trim() && textParts.length === 0) textParts.push(m.result.trim());
           transcript.push(`result: ${m.subtype} turns=${m.num_turns}`);
         }
@@ -204,6 +210,7 @@ async function runAgentFixRound(round, lint) {
       tools: tools.slice(0, 40),
       transcript: transcript.slice(-60),
       conclusion: textParts.join('\n').slice(-4000),
+      sessionId,
       error: abortReason || String(e.message || e),
     };
   }
@@ -215,6 +222,7 @@ async function runAgentFixRound(round, lint) {
     ok,
     durationMs: Date.now() - t0,
     result: resultInfo,
+    sessionId,
     toolCalls: tools.length,
     tools: tools.slice(0, 40),
     transcript: transcript.slice(-60),
@@ -238,6 +246,7 @@ if (!NO_AGENT) {
       agent: {
         ok: r.ok,
         durationMs: r.durationMs,
+        sessionId: r.sessionId || null,
         toolCalls: r.toolCalls,
         tools: r.tools,
         transcript: r.transcript,
@@ -493,6 +502,40 @@ const result = {
 };
 result.feishu = await notifyFeishu(result);
 
+// Archive the full run (all agent rounds + transcripts + conclusions) so the
+// next run cannot overwrite it. Personal data lives under eval/results/, which
+// is gitignored.
+const AGENT_RUNS_DIR = path.join(RESULTS, 'agent-runs');
+const stamp = result.runAt.replace(/[:.]/g, '-');
+const archivePath = path.join(AGENT_RUNS_DIR, `${stamp}.json`);
+result.agentArchive = path.relative(KB, archivePath).split(path.sep).join('/');
+try {
+  fs.mkdirSync(AGENT_RUNS_DIR, { recursive: true });
+  fs.writeFileSync(
+    archivePath,
+    JSON.stringify(
+      {
+        runAt: result.runAt,
+        durationMs: result.durationMs,
+        ok: result.ok,
+        maxRounds: result.maxRounds,
+        initialLint: result.initialLint,
+        lint: result.lint,
+        eval: result.eval,
+        agent: result.agent,
+        rounds: result.rounds,
+        cleanup: result.cleanup,
+        feishu: result.feishu,
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  );
+} catch (e) {
+  result.agentArchiveError = String(e.message || e);
+}
+
 const jsonPath = path.join(RESULTS, 'maintenance-latest.json');
 fs.writeFileSync(jsonPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
 fs.appendFileSync(
@@ -509,8 +552,17 @@ console.log(
       initialLint,
       lint: { errors: lint.errors, warnings: lint.warnings, health: result.lint.health },
       eval: { ok: evalRun.ok, summary: result.eval.summary },
-      rounds: rounds.map((r) => ({ round: r.round, agentOk: r.agent.ok, toolCalls: r.agent.toolCalls, afterErrors: r.afterLint.errors, error: r.agent.error })),
+      rounds: rounds.map((r) => ({
+        round: r.round,
+        agentOk: r.agent.ok,
+        toolCalls: r.agent.toolCalls,
+        afterErrors: r.afterLint.errors,
+        sessionId: r.agent.sessionId,
+        error: r.agent.error,
+      })),
       feishu: result.feishu,
+      agentArchive: result.agentArchive,
+      ...(result.agentArchiveError ? { agentArchiveError: result.agentArchiveError } : {}),
     },
     null,
     2,

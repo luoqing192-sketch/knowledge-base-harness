@@ -339,13 +339,14 @@ startedAt = now
 ④ evalRun = node tools/kb_eval.mjs；读 eval/results/latest.json 为 evalSummary
 ⑤ 组装 result（ok = lintRun.ok && evalRun.ok）
 ⑥ notifyFeishu(result) → 写 result.feishu
-⑦ 写 eval/results/maintenance-latest.json
-⑧ 追加 eval/results/maintenance.log 一行
-⑨ stdout 打印精简摘要 JSON（不含完整 transcript）
-⑩ exit(result.ok ? 0 : 1)
+⑦ 归档本次完整运行 → eval/results/agent-runs/<runAt 去冒号点>.json（含 rounds/transcript/sessionId）
+⑧ 写 eval/results/maintenance-latest.json
+⑨ 追加 eval/results/maintenance.log 一行
+⑩ stdout 打印精简摘要 JSON（不含完整 transcript）
+⑪ exit(result.ok ? 0 : 1)
 ```
 
-> 注意：`lintRun.ok` 是**最终** lint 结果；`fixedByAgent = rounds.length === 0 ? !NO_AGENT : lint.errors === 0`；`result.agent = {skipped, rounds: rounds.length, fixed}`。
+> 注意：`lintRun.ok` 是**最终** lint 结果；`fixedByAgent = rounds.length === 0 ? !NO_AGENT : lint.errors === 0`；`result.agent = {skipped, rounds: rounds.length, fixed}`。`maintenance-latest.json` 只保留最近一次运行；历史完整记录在 `eval/results/agent-runs/`。
 
 ### 11.3 Agent SDK 修复 loop（`runAgentFixRound`）
 
@@ -362,12 +363,20 @@ startedAt = now
 | `tools` / `allowedTools` | `['Read','Write','Edit','Glob','Grep','Bash']` |
 | `maxTurns` | 40 |
 | `maxBudgetUsd` | 3.0 |
-| `persistSession` | false（不写 `~/.claude/projects`） |
+| `persistSession` | true（完整会话写入 `CLAUDE_CONFIG_DIR/projects/D--luoqing-proj-kb/<session_id>.jsonl`；`rounds[].agent.sessionId` 可对应） |
 | `systemPrompt` | `{type:'custom', prompt: kb_fix_prompt.md}` |
 | `abortController` | 8 分钟超时 abort |
 
-- 事件处理：`system/init` 记录模型与工具；`assistant` 记录 `tool_use`（工具名 + file_path/path/pattern/command 截 200 字）与文本块；`result` 记录 `{subtype,numTurns,totalCostUsd,isError}`。异常/超时返回失败但不断流程。
+- 事件处理：`system/init` 记录模型、工具与 `session_id`；`assistant` 记录 `tool_use`（工具名 + file_path/path/pattern/command 截 200 字）与文本块；`result` 记录 `{subtype,numTurns,totalCostUsd,isError,sessionId}`。异常/超时返回失败但不断流程。
 - 一轮结束立即重新 lint，错误清零则停止；否则进入下一轮。
+
+### 11.3.1 会话记录在哪里看
+
+1. **完整会话 JSONL**（`persistSession: true`）：
+   `D:\Program Files\claude-code\config\projects\D--luoqing-proj-kb\<session_id>.jsonl`
+   （由 `CLAUDE_CONFIG_DIR` 决定；`session_id` 见 `rounds[].agent.sessionId` / `result.sessionId`）。包含 prompt、工具调用输入输出、助手文本与 token/cost 元数据；可直接打开或 `claude --resume <session_id>`。
+2. **每次运行的归档**：`eval/results/agent-runs/<runAt>.json`（`runAt` 的 `:`/`.` 替换为 `-`，如 `2026-12-25T05-39-33-399Z.json`）。包含该次 `initialLint`、最终 `lint`/`health`、`eval`、`agent`、`rounds`（每轮 `tools[]`、`transcript` 末 60 行、`conclusion`、`sessionId`、`result`）、`cleanup`、`feishu`。`eval/results/*` 已 gitignore，不入库。
+3. **最近一次摘要**：`eval/results/maintenance-latest.json`（`agentArchive` 指向本次归档）与 `maintenance.log`；`node tools/kb_task_status.mjs` 打印摘要、轮次、sessionId、归档路径。
 
 ### 11.4 飞书通知
 
@@ -411,9 +420,10 @@ startedAt = now
            "summary":{"ok":true,"retrieval":"23/23","gate":"35/35","fragile":"1/1"},
            "output":[]},
   "agent": {"skipped":false,"rounds":0,"fixed":true},
-  "rounds": [{"round":1,"agent":{"ok":true,"durationMs":0,"toolCalls":0,"tools":[],"transcript":[],"conclusion":"","result":{},"error":""},"afterLint":{"ok":true,"errors":0,"warnings":0,"by_code":{}}}],
+  "rounds": [{"round":1,"agent":{"ok":true,"durationMs":0,"sessionId":"<uuid>","toolCalls":0,"tools":[],"transcript":[],"conclusion":"","result":{},"error":""},"afterLint":{"ok":true,"errors":0,"warnings":0,"by_code":{}}}],
   "cleanup": {"tmpFilesRemoved":0,"errors":[]},
-  "feishu": {"ok":true,"status":200,"body":"{\"code\":0,...}"}
+  "feishu": {"ok":true,"status":200,"body":"{\"code\":0,...}"},
+  "agentArchive": "eval/results/agent-runs/<runAt>.json"
 }
 ```
 

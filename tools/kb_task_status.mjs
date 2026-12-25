@@ -53,8 +53,11 @@ try {
   }
   if (j.agent) {
     console.log(`  agent: skipped=${Boolean(j.agent.skipped)} rounds=${j.agent.rounds ?? (j.rounds || []).length} fixed=${j.agent.fixed}`);
+    if (j.agentArchive) console.log(`  agent archive: ${j.agentArchive}`);
     for (const r of j.rounds || []) {
-      console.log(`    round ${r.round}: tools=${r.agent?.toolCalls || 0} afterErrors=${r.afterLint?.errors}${r.agent?.error ? ' (' + r.agent.error + ')' : ''}`);
+      console.log(
+        `    round ${r.round}: tools=${r.agent?.toolCalls || 0} afterErrors=${r.afterLint?.errors}${r.agent?.sessionId ? ' session=' + r.agent.sessionId : ''}${r.agent?.error ? ' (' + r.agent.error + ')' : ''}`,
+      );
       if (r.agent?.conclusion) console.log('      ' + r.agent.conclusion.split(/\r?\n/).slice(0, 4).join('\n      '));
     }
   }
