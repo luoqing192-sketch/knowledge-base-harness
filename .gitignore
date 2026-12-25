@@ -23,6 +23,7 @@ tools/_migration-report.json
 
 # local config overrides
 kb.config.local.json
+kb.feishu.local.json
 
 # OS / editor
 .DS_Store

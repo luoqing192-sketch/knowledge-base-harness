@@ -52,15 +52,17 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 
 ```
 .
+├─ ARCHITECTURE.md       # 技术架构文档（实现机制、执行过程、排障速查）
 ├─ src/                  # 引擎源码（TypeScript：core / adapters / mcp / cli）
 ├─ dist/                 # 编译产物（运行时由 npm run build 生成，不入库）
 ├─ test/                 # 引擎单元测试
 ├─ scripts/              # 开发辅助脚本
 ├─ tools/
-│  ├─ kb_lint.py         # frontmatter 词表、目录索引、断链、近重复校验
-│  ├─ kb_eval.mjs        # 回归评测
-│  ├─ kb_incident.mjs    # 线上问题沉淀为用例
-│  ├─ kb_maintenance.mjs # 后台维护（lint + eval + 清理临时文件）
+│  ├─ kb_lint.py         # frontmatter 词表、目录索引、断链、近重复 + health 健康统计
+│  ├─ kb_eval.mjs        # 回归评测（检索 + 门控 + lint + fragile-step）
+│  ├─ kb_incident.mjs    # 线上问题沉淀为用例（事故回灌）
+│  ├─ kb_maintenance.mjs # 后台维护（清理 + lint + Agent SDK 修复 loop + eval + 飞书）
+│  ├─ kb_fix_prompt.md   # Agent SDK 修复 loop 的系统提示词
 │  ├─ kb_task_status.mjs # 查看定时任务状态与最近维护结果
 │  ├─ kb_hook.mjs        # Claude Code hook 包装器
 │  ├─ kb.cmd / kb        # 命令行启动器
@@ -68,9 +70,10 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 ├─ eval/
 │  ├─ README.md          # 评测与事故回灌 SOP
 │  └─ cases/             # 个人用例目录（内容不入库）
-├─ vocab.json?           # 实际文件：vocabulary.json —— 受控词表（可按团队定制）
+├─ vocabulary.json       # 受控词表（可按团队定制）
 ├─ VOCABULARY.md         # 词表说明
-├─ kb.config.example.json / kb.config.json  # 引擎配置
+├─ kb.config.json        # 引擎配置
+├─ kb.feishu.local.json  # 飞书机器人配置（webhook + secret，本地文件，不入库）
 ├─ package.json / package-lock.json / tsconfig.json / vitest.config.ts
 └─ .gitignore            # 忽略个人知识、附件、运行时数据和构建产物
 ```
@@ -181,7 +184,18 @@ node tools/kb_maintenance.mjs
 
 ### 3.4 后台定时维护（可选）
 
-`tools/kb_maintenance.mjs` 每次运行：词表/lint 校验 → 回归评测 → 只清理 `.kb/tmp` 临时文件；**不删除会话记录、Claude Code 对话记录或知识正文**。结果写到 `eval/results/maintenance-latest.json` 与 `maintenance.log`。
+`tools/kb_maintenance.mjs` 每个维护周期的完整顺序：
+
+1. 清理 `.kb/tmp` 临时文件（**不删除**会话记录、Claude Code 对话记录或知识正文）；
+2. 运行 `kb_lint.py --json`（词表/结构/断链/近重复 + `health` 健康统计：`dead_links`、`orphaned`、`unfiled`、`index_only`）；
+3. 若有 lint error，用 Claude Agent SDK 起修复会话（工具 `Read/Write/Edit/Glob/Grep/Bash`，系统提示 `tools/kb_fix_prompt.md`，`maxTurns=40`、`maxBudgetUsd=3.0`、单轮 8 分钟超时），每轮修完重新 lint，循环直到 `errors=0` 或达到轮次上限（默认 5 轮，`--max-rounds=N` 覆盖）；归档只能 `mv` 到 `knowledge/_archive/superseded/`，禁止删正文、禁止改源码/配置、禁止 git commit；
+4. 运行回归评测 `kb_eval.mjs`（检索 + 门控 + lint + 脆弱步骤）；
+5. **所有轮次和评测结束后只发一条**飞书机器人消息（运行过程 + 每轮修复情况 + 最终 lint/健康统计/eval + Agent 结论）；配置在 `kb.feishu.local.json`（`webhook`/`secret`，已 gitignore）或环境变量 `KB_FEISHU_WEBHOOK` / `KB_FEISHU_SECRET`；签名用 `base64(HMAC-SHA256(timestamp + "\n" + secret, ""))`；
+6. 写 `eval/results/maintenance-latest.json` 并追加 `maintenance.log`。
+
+退出码 0 仅当最终 lint 0 error 且 eval 通过；`rounds` 记录每轮工具调用数/耗时/修复后 errors/结论。调试可用 `--no-agent` 跳过修复、`--no-feishu` 不发通知。
+
+更完整的实现细节（hooks 生命周期、召回打分、门控规则、health 统计定义、Agent SDK 参数、飞书发送兜底、排障表）见 `ARCHITECTURE.md`。
 
 Windows 计划任务示例（每天 09:30，路径按实际位置替换）：
 
@@ -227,6 +241,8 @@ node tools/kb_incident.mjs list
 ```
 
 用例格式和详细流程见 `eval/README.md`。原则：**能规则化的改规则**（`src/core/distill.ts` 的 `judgeConclusion`、`src/core/recall.ts`、`kb.config.json`），**能脚本化的改脚本**（落到 `tools/`），改完重建 `dist/` 并跑单测与 `kb_eval`。
+
+评测触发时机：只在后台维护 `kb_maintenance.mjs` 中运行（每天 09:30 的 Windows 计划任务 `PersonalKB-Maintenance`，以及手动执行 `node tools/kb_maintenance.mjs` / `node tools/kb_eval.mjs`）；会话 hooks 不跑评测。
 
 ### 3.6 扩展其它 agent
 

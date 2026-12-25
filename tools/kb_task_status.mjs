@@ -47,6 +47,18 @@ try {
   const j = JSON.parse(fs.readFileSync(latest, 'utf8'));
   console.log(`  runAt=${j.runAt} ok=${j.ok} duration=${j.durationMs}ms`);
   console.log(`  lint=${j.lint?.errors} errors/${j.lint?.warnings} warnings; eval=${j.eval?.summary ? JSON.stringify(j.eval.summary) : 'n/a'}`);
+  if (j.lint?.health) {
+    const h = j.lint.health;
+    console.log(`  health: notes=${h.notes_checked} dead_links=${h.dead_links} orphaned=${h.orphaned} unfiled=${h.unfiled} index_only=${h.index_only}`);
+  }
+  if (j.agent) {
+    console.log(`  agent: skipped=${Boolean(j.agent.skipped)} rounds=${j.agent.rounds ?? (j.rounds || []).length} fixed=${j.agent.fixed}`);
+    for (const r of j.rounds || []) {
+      console.log(`    round ${r.round}: tools=${r.agent?.toolCalls || 0} afterErrors=${r.afterLint?.errors}${r.agent?.error ? ' (' + r.agent.error + ')' : ''}`);
+      if (r.agent?.conclusion) console.log('      ' + r.agent.conclusion.split(/\r?\n/).slice(0, 4).join('\n      '));
+    }
+  }
+  if (j.feishu) console.log(`  feishu=${j.feishu.ok ? 'ok' : 'fail'}${j.feishu.skipped ? ' (skipped)' : ''}${j.feishu.error ? ' (' + j.feishu.error + ')' : ''}`);
   console.log(`  cleanup=${JSON.stringify(j.cleanup || {})}`);
 } catch {
   console.log('  (no maintenance-latest.json yet)');
