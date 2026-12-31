@@ -50,26 +50,65 @@ function asList(v) {
   return arr.flatMap((x) => String(x).split(',')).map((s) => s.trim()).filter(Boolean);
 }
 
+const LEDGER_HEADER =
+  '# 线上问题沉淀台账\n\n每条记录经 `kb/tools/kb_incident.mjs` 写入 `kb/eval/cases/incidents.jsonl`，自动进入 `kb_eval.mjs` 回归。\n' +
+  '处理原则：**能规则化的反哺门控/词表；能脚本化的改成 `kb/tools/*.py|mjs`**（`fragile-step` 必须指向脚本）。\n\n';
+
+function readRows(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs
+    .readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
+}
+
+function ledgerDetail(r) {
+  if (r.kind === 'gate') return `text="${r.text}" expected=${r.expected}`;
+  if (r.kind === 'fragile-step') return `script=${r.script || '(none)'}`;
+  return `query="${r.query}" expect=${(r.expect || []).join(',')} forbid=${(r.forbid || []).join(',')}`;
+}
+
+/** INCIDENTS.md is a derived view of incidents.jsonl — always rebuilt, never appended. */
+function syncLedger() {
+  const rows = readRows(INCIDENTS);
+  let out = LEDGER_HEADER;
+  for (const r of rows) {
+    out += `## ${r.id} · ${r.kind}\n\n- 日期：${r.date}\n- 说明：${r.note}\n- 用例：${ledgerDetail(r)}\n- 来源：${r.source || 'manual'}\n\n`;
+  }
+  fs.mkdirSync(path.dirname(LOG), { recursive: true });
+  fs.writeFileSync(LOG, out, 'utf8');
+  return rows.length;
+}
+
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0] || 'add';
 
+if (cmd === 'sync') {
+  const n = syncLedger();
+  console.log(`synced ${path.basename(LOG)} from ${n} incident(s)`);
+  process.exit(0);
+}
+
 if (cmd === 'list') {
-  if (!fs.existsSync(INCIDENTS)) {
-    console.log('(no incidents)');
-    process.exit(0);
-  }
-  const rows = fs.readFileSync(INCIDENTS, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  const rows = readRows(INCIDENTS);
+  if (rows.length === 0) console.log('(no incidents)');
   for (const r of rows) console.log(`${r.id} [${r.kind}] ${r.note || ''} | query=${r.query || ''} expect=${(r.expect || []).join(',')}`);
+  const pending = readRows(path.join(CASES_DIR, 'incidents.pending.jsonl'));
+  if (pending.length > 0) {
+    console.log(`\n(pending, not evaluated: ${pending.length})`);
+    for (const r of pending) console.log(`${r.id} [${r.kind}] ${r.note || ''} | query=${r.query || ''}`);
+  }
   process.exit(0);
 }
 
 if (cmd !== 'add') {
-  console.error('usage: kb_incident.mjs add|list ...');
+  console.error('usage: kb_incident.mjs add|list|sync ...');
   process.exit(2);
 }
 
 const kind = String(args.kind || '');
-const allowed = ['missed-reference', 'false-trigger', 'rework', 'gate', 'fragile-step'];
+const allowed = ['missed-reference', 'false-trigger', 'rework', 'recall-guard', 'gate', 'fragile-step'];
 if (!allowed.includes(kind)) {
   console.error(`--kind must be one of: ${allowed.join(', ')}`);
   process.exit(2);
@@ -114,7 +153,7 @@ if (kind === 'gate') {
     console.error('false-trigger requires --forbid <path-or-prefix/>,... (optionally --expect)');
     process.exit(2);
   }
-  if ((kind === 'missed-reference' || kind === 'rework') && expect.length === 0) {
+  if ((kind === 'missed-reference' || kind === 'rework' || kind === 'recall-guard') && expect.length === 0) {
     console.error(`${kind} requires --expect <path>[,<path>...]`);
     process.exit(2);
   }
@@ -127,21 +166,6 @@ if (kind === 'gate') {
 
 fs.mkdirSync(CASES_DIR, { recursive: true });
 fs.appendFileSync(INCIDENTS, JSON.stringify(row) + '\n', 'utf8');
-
-if (!fs.existsSync(LOG)) {
-  fs.writeFileSync(
-    LOG,
-    '# 线上问题沉淀台账\n\n每条记录经 `kb/tools/kb_incident.mjs` 写入 `kb/eval/cases/incidents.jsonl`，自动进入 `kb_eval.mjs` 回归。\n' +
-      '处理原则：**能规则化的反哺门控/词表；能脚本化的改成 `kb/tools/*.py|mjs`**（`fragile-step` 必须指向脚本）。\n\n',
-    'utf8',
-  );
-}
-const detail =
-  kind === 'gate'
-    ? `text="${row.text}" expected=${row.expected}`
-    : kind === 'fragile-step'
-      ? `script=${row.script || '(none)'}`
-      : `query="${row.query}" expect=${(row.expect || []).join(',')} forbid=${(row.forbid || []).join(',')}`;
-fs.appendFileSync(LOG, `## ${row.id} · ${kind}\n\n- 日期：${row.date}\n- 说明：${row.note}\n- 用例：${detail}\n\n`, 'utf8');
+syncLedger();
 
 console.log(`recorded ${row.id} (${kind}). Run: node kb/tools/kb_eval.mjs`);

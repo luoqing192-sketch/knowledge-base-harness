@@ -26,7 +26,7 @@ const ENV = {
   KB_ROOT: path.join(KB, 'knowledge'),
   KB_DATA_DIR: EVAL_DATA,
 };
-const RETRIEVAL_KINDS = new Set(['missed-reference', 'false-trigger', 'rework']);
+const RETRIEVAL_KINDS = new Set(['missed-reference', 'false-trigger', 'rework', 'recall-guard']);
 
 function readJsonl(file) {
   if (!fs.existsSync(file)) return [];

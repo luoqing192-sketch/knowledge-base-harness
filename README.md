@@ -60,7 +60,8 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 ├─ tools/
 │  ├─ kb_lint.py         # frontmatter 词表、目录索引、断链、近重复 + health 健康统计
 │  ├─ kb_eval.mjs        # 回归评测（检索 + 门控 + lint + fragile-step）
-│  ├─ kb_incident.mjs    # 线上问题沉淀为用例（事故回灌）
+│  ├─ kb_incident.mjs    # 线上问题沉淀为用例（事故回灌）+ sync 重建台账
+│  ├─ kb_auto_incidents.mjs # 从新结束的会话自动沉淀 eval 用例
 │  ├─ kb_maintenance.mjs # 后台维护（清理 + lint + Agent SDK 修复 loop + eval + 飞书）
 │  ├─ kb_fix_prompt.md   # Agent SDK 修复 loop 的系统提示词
 │  ├─ kb_task_status.mjs # 查看定时任务状态与最近维护结果
@@ -189,9 +190,10 @@ node tools/kb_maintenance.mjs
 1. 清理 `.kb/tmp` 临时文件（**不删除**会话记录、Claude Code 对话记录或知识正文）；
 2. 运行 `kb_lint.py --json`（词表/结构/断链/近重复 + `health` 健康统计：`dead_links`、`orphaned`、`unfiled`、`index_only`）；
 3. 若有 lint error，用 Claude Agent SDK 起修复会话（工具 `Read/Write/Edit/Glob/Grep/Bash`，系统提示 `tools/kb_fix_prompt.md`，`maxTurns=40`、`maxBudgetUsd=3.0`、单轮 8 分钟超时），每轮修完重新 lint，循环直到 `errors=0` 或达到轮次上限（默认 5 轮，`--max-rounds=N` 覆盖）；归档只能 `mv` 到 `knowledge/_archive/superseded/`，禁止删正文、禁止改源码/配置、禁止 git commit；
-4. 运行回归评测 `kb_eval.mjs`（检索 + 门控 + lint + 脆弱步骤）；
-5. **所有轮次和评测结束后只发一条**飞书机器人消息（运行过程 + 每轮修复情况 + 最终 lint/健康统计/eval + Agent 结论）；配置在 `kb.feishu.local.json`（`webhook`/`secret`，已 gitignore）或环境变量 `KB_FEISHU_WEBHOOK` / `KB_FEISHU_SECRET`；签名用 `base64(HMAC-SHA256(timestamp + "\n" + secret, ""))`；
-6. 写 `eval/results/agent-runs/<runAt>.json`（本次完整运行归档，含每轮 transcript/sessionId）、`eval/results/maintenance-latest.json` 并追加 `maintenance.log`。
+4. 自动沉淀 eval 用例：`tools/kb_auto_incidents.mjs` 扫描新结束的会话，候选先校验，通过的写入 `eval/cases/incidents.jsonl`（并 `sync` 重建 `INCIDENTS.md`），未通过的写入 `eval/cases/incidents.pending.jsonl`；
+5. 运行回归评测 `kb_eval.mjs`（检索 + 门控 + lint + 脆弱步骤）；
+6. **所有轮次和评测结束后只发一条**飞书机器人消息（运行过程 + 每轮修复情况 + 最终 lint/健康统计/eval + 自动沉淀结果 + Agent 结论）；配置在 `kb.feishu.local.json`（`webhook`/`secret`，已 gitignore）或环境变量 `KB_FEISHU_WEBHOOK` / `KB_FEISHU_SECRET`；签名用 `base64(HMAC-SHA256(timestamp + "\n" + secret, ""))`；
+7. 写 `eval/results/agent-runs/<runAt>.json`（本次完整运行归档，含每轮 transcript/sessionId）、`eval/results/maintenance-latest.json` 并追加 `maintenance.log`。
 
 Agent SDK 会话记录查看位置：完整会话 JSONL 在 `CLAUDE_CONFIG_DIR\projects\D--luoqing-proj-kb\<session_id>.jsonl`（`persistSession: true`，`session_id` 见 `rounds[].agent.sessionId`）；每次运行归档在 `eval/results/agent-runs/`；最近摘要看 `eval/results/maintenance-latest.json` 或 `node tools/kb_task_status.mjs`。
 

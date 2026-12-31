@@ -4,22 +4,28 @@
 
 - `cases/retrieval.jsonl`：检索回归种子（id / query / expect / forbid / note）。`expect` 是必须出现在 top-k 的笔记路径（相对 `knowledge`）；`forbid` 是不得出现的路径或目录前缀（以 `/` 结尾）。
 - `cases/gate.jsonl`：结论门控种子（id / text / expect=accept|reject）。
-- `cases/incidents.jsonl`：`kb_incident.mjs` 追加的线上问题，自动进入评测：
+- `cases/incidents.jsonl`：`kb_incident.mjs` / `kb_auto_incidents.mjs` 追加的线上问题，自动进入评测：
   - `missed-reference`（漏读参考文件）→ 转 retrieval（expect）
   - `false-trigger`（误触发）→ 转 retrieval（forbid，可带 expect）
   - `rework`（重复返工）→ 转 retrieval（expect，正本笔记）
+  - `recall-guard`（真实提问召回并采纳的笔记，自动沉淀的召回护栏）→ 转 retrieval（expect）
   - `gate`（闲聊/猜测被写库或应写没写）→ 转 gate（text + expected）
   - `fragile-step`（脆弱手工步骤）→ 不计入检索/门控，检查 `--script` 指向的脚本是否存在
+- `cases/incidents.pending.jsonl`：`kb_auto_incidents.mjs` 扫出来但**当前 recall/门控未通过**的候选，不进评测，等规则修好后再转正。
 - `results/latest.json` / `latest.md`：`kb_eval.mjs` 的最新结果；`results/lint.json`：`kb_lint.py` 明细。
-- `INCIDENTS.md`：事故台账（人读）。
+- `INCIDENTS.md`：事故台账（人读），由 `kb_incident.mjs sync` 从 `incidents.jsonl` 全量重建，不手工追加。
 
 ## 运行
 
 后台定时任务 `PersonalKB-Maintenance` 每天 09:30 调用 `tools/kb_maintenance.mjs`，执行 eval/lint（含断链 / 孤立页 / 未归档碎片健康统计）、只清理 `.kb/tmp` 临时文件（不删会话/对话记录），再用 Claude Agent SDK 按 `tools/kb_fix_prompt.md` 自动修复 lint error，直到清零或达到轮次上限，最后通过飞书机器人发送一条完整运行过程与结果；结果见 `results/maintenance-latest.json` / `maintenance.log`。
 
+维护流程里在 `kb_eval.mjs` 之前会跑 `tools/kb_auto_incidents.mjs`：扫描上次维护以来新结束的 `.kb/sessions/*.json`，自动沉淀 eval 用例（规则见脚本头注释：recall-guard / missed-reference / false-trigger / gate）。候选先用当前 recall/门控校验，**通过的写入 `incidents.jsonl` 并重建 `INCIDENTS.md`，未通过的写入 `incidents.pending.jsonl`** 并在维护报告/飞书里列出。已处理的会话 id 记在 `.kb/state/auto-incidents.json`，重复运行幂等；`--no-auto` 可跳过，`--dry-run` 只看候选不落盘。
+
 ```bash
 node tools/kb_eval.mjs     # = 检索 + 门控 + kb_lint + fragile-step；有失败退出码 1
 py -3 -X utf8 tools/kb_lint.py --json
+node tools/kb_auto_incidents.mjs --dry-run   # 预览自动沉淀候选
+node tools/kb_incident.mjs sync              # 从 incidents.jsonl 重建 INCIDENTS.md
 ```
 
 评测使用独立的 `eval/.data` 作为召回索引缓存，不会污染 `.kb` 的会话与统计。

@@ -35,6 +35,7 @@ const ENV = {
 const startedAt = new Date();
 const ARGS = new Set(process.argv.slice(2));
 const NO_AGENT = ARGS.has('--no-agent');
+const NO_AUTO = ARGS.has('--no-auto');
 const NO_FEISHU = ARGS.has('--no-feishu');
 const MAX_ROUNDS_ARG = [...ARGS].find((a) => a.startsWith('--max-rounds='));
 const MAX_ROUNDS = MAX_ROUNDS_ARG ? Math.max(1, parseInt(MAX_ROUNDS_ARG.split('=')[1], 10) || 5) : 5;
@@ -266,6 +267,32 @@ if (!NO_AGENT) {
 
 const health = lint.health || defaultHealth();
 
+// ---------------------------------------------------------------- auto eval cases
+// 从上次维护以来新结束的会话里自动沉淀 eval 回归用例（通过的进 incidents.jsonl，
+// 未通过的进 incidents.pending.jsonl 待人工确认），必须在 kb_eval 之前跑。
+let autoIncidents = { ok: true, skipped: NO_AUTO, sessionsScanned: 0, candidates: 0, added: 0, pending: 0, skippedCount: 0 };
+if (!NO_AUTO) {
+  const autoRun = run(process.execPath, [path.join(HERE, 'kb_auto_incidents.mjs'), '--json']);
+  try {
+    const parsed = JSON.parse((autoRun.stdout || '').trim() || '{}');
+    autoIncidents = {
+      ok: autoRun.ok && parsed.ok !== false,
+      skipped: false,
+      sessionsScanned: parsed.sessionsScanned ?? 0,
+      candidates: parsed.candidates ?? 0,
+      added: parsed.added ?? 0,
+      pending: parsed.pending ?? 0,
+      skippedCount: parsed.skipped ?? 0,
+      addedIds: parsed.addedIds || [],
+      pendingIds: parsed.pendingIds || [],
+      addedItems: parsed.addedItems || [],
+      pendingItems: parsed.pendingItems || [],
+    };
+  } catch (e) {
+    autoIncidents = { ...autoIncidents, ok: false, skipped: false, error: String((autoRun.stderr || autoRun.stdout || e.message || e)).slice(0, 500) };
+  }
+}
+
 // ---------------------------------------------------------------- eval
 const evalRun = run(process.execPath, [path.join(HERE, 'kb_eval.mjs')]);
 let evalSummary = null;
@@ -413,6 +440,16 @@ function buildFeishuText(result) {
         : ''
     }`,
   );
+  const ai = result.autoIncidents || {};
+  if (ai.skipped) {
+    lines.push('6. 自动沉淀 eval 用例: 已跳过（--no-auto）');
+  } else if (!ai.ok) {
+    lines.push(`6. 自动沉淀 eval 用例: 失败（${ai.error || 'unknown'}）`);
+  } else {
+    lines.push(`6. 自动沉淀 eval 用例: 扫描会话 ${ai.sessionsScanned || 0} 个，新增 ${ai.added || 0} 条，待确认 ${ai.pending || 0} 条（候选 ${ai.candidates || 0}）`);
+    for (const x of (ai.addedItems || []).slice(0, 8)) lines.push(`   + [${x.kind}] ${String(x.query || '').slice(0, 60)} -> ${(x.expect || x.forbid || []).join(',')}`);
+    for (const x of (ai.pendingItems || []).slice(0, 8)) lines.push(`   ~ [${x.kind}] ${String(x.query || '').slice(0, 60)}（待人工确认）`);
+  }
   lines.push('');
 
   const finalErrors = result.lint.errors > 0 ? (lint.issues || []).filter((x) => x.level === 'error') : [];
@@ -498,6 +535,7 @@ const result = {
     fixed: fixedByAgent,
   },
   rounds,
+  autoIncidents,
   cleanup,
 };
 result.feishu = await notifyFeishu(result);
@@ -540,7 +578,7 @@ const jsonPath = path.join(RESULTS, 'maintenance-latest.json');
 fs.writeFileSync(jsonPath, JSON.stringify(result, null, 2) + '\n', 'utf8');
 fs.appendFileSync(
   path.join(RESULTS, 'maintenance.log'),
-  `${result.runAt} ${result.ok ? 'PASS' : 'FAIL'} init=${initialLint.errors}e rounds=${rounds.length} lint=${lint.errors}e/${lint.warnings}w dead=${health.dead_links} orphan=${health.orphaned} unfiled=${health.unfiled} eval=${evalRun.ok ? 'ok' : 'fail'} feishu=${result.feishu.ok ? 'ok' : 'fail'} tmp=${cleanup.tmpFilesRemoved}\n`,
+  `${result.runAt} ${result.ok ? 'PASS' : 'FAIL'} init=${initialLint.errors}e rounds=${rounds.length} lint=${lint.errors}e/${lint.warnings}w dead=${health.dead_links} orphan=${health.orphaned} unfiled=${health.unfiled} eval=${evalRun.ok ? 'ok' : 'fail'} auto=+${autoIncidents.added || 0}/~${autoIncidents.pending || 0} feishu=${result.feishu.ok ? 'ok' : 'fail'} tmp=${cleanup.tmpFilesRemoved}\n`,
   'utf8',
 );
 console.log(
@@ -552,6 +590,15 @@ console.log(
       initialLint,
       lint: { errors: lint.errors, warnings: lint.warnings, health: result.lint.health },
       eval: { ok: evalRun.ok, summary: result.eval.summary },
+      autoIncidents: {
+        ok: autoIncidents.ok,
+        skipped: autoIncidents.skipped,
+        sessionsScanned: autoIncidents.sessionsScanned,
+        added: autoIncidents.added,
+        pending: autoIncidents.pending,
+        addedIds: autoIncidents.addedIds,
+        pendingIds: autoIncidents.pendingIds,
+      },
       rounds: rounds.map((r) => ({
         round: r.round,
         agentOk: r.agent.ok,

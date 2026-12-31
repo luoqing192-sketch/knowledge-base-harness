@@ -51,9 +51,10 @@
         1. 清理 .kb/tmp
         2. kb_lint.py --json（含 health 健康统计）
         3. 有 error → Claude Agent SDK query() 修复 loop（最多 5 轮）
-        4. kb_eval.mjs（检索/门控/lint/脆弱步骤）
-        5. 飞书机器人 webhook 汇总通知（只发一条）
-        6. 写 eval/results/maintenance-latest.json + maintenance.log
+        4. kb_auto_incidents.mjs 从新结束会话自动沉淀 eval 用例（通过→incidents.jsonl，未通过→pending）
+        5. kb_eval.mjs（检索/门控/lint/脆弱步骤）
+        6. 飞书机器人 webhook 汇总通知（只发一条）
+        7. 写 eval/results/maintenance-latest.json + maintenance.log
 ```
 
 ---
@@ -78,7 +79,8 @@ kb/
 ├─ tools/
 │  ├─ kb_lint.py             # 结构/frontmatter/断链/近重复 + health 统计
 │  ├─ kb_eval.mjs            # 回归评测（检索 + 门控 + lint + fragile-step）
-│  ├─ kb_incident.mjs        # 事故回灌（写入 eval/cases/incidents.jsonl）
+│  ├─ kb_incident.mjs        # 事故回灌（写入 eval/cases/incidents.jsonl）+ sync 台账
+│  ├─ kb_auto_incidents.mjs  # 会话自动沉淀 eval 用例（通过→incidents，未通过→pending）
 │  ├─ kb_maintenance.mjs     # 后台维护主流程（Agent SDK loop + 飞书）
 │  ├─ kb_fix_prompt.md       # 修复 agent 系统提示词
 │  ├─ kb_task_status.mjs     # 查看计划任务状态与最近维护结果
