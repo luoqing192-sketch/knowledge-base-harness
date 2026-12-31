@@ -40,3 +40,4 @@
 - 保留字段：`verified`（日期或说明）、`source_branch`、`source_commit`、`date`、`superseded_by` 等可在 frontmatter 中继续使用。
 - 新笔记文件名不带日期（日期写进 frontmatter 的 `date` / `verified`）；只有 `会话-YYYYMMDD-...` 例外。
 - 新笔记必须链回所属域首页或目录 `index.md`；被纠偏的旧稿移入 `knowledge/_archive/superseded/` 并写 `status: superseded` + `superseded_by`。
+- 目录约定：`knowledge/<产品域>/` 放通用/标品笔记；明确属于某个客户/站点项目的笔记放项目目录（dksh / loreal / walmart / shein / bosideng / pntb / coupang / hps6 / skechers / gpc / goodcang），项目目录下沿用 01-架构 / 02-接口链路 / 04-排障 / 07-提测文档 子目录；`domain` 仍填产品域受控值（如 wes/imhs/ess），项目名写在 `tags` 与目录名里。
