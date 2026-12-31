@@ -20,6 +20,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KB = path.resolve(HERE, '..');
 const KNOW = path.join(KB, 'knowledge');
 const DRY = process.argv.includes('--dry-run');
+const BY_TAGS = process.argv.includes('--by-tags');
 
 // ---------------------------------------------------------------- move rules
 const PROJECT_RULES = [
@@ -35,7 +36,21 @@ const PROJECT_RULES = [
   ['gpc', /GPC/i],
   ['goodcang', /美西谷仓|谷仓/],
 ];
-const SKIP_DIRS = /^(claude-memory|memory|_archive|loreal)\//;
+const TAG_RULES = [
+  ['dksh', /^dksh$/i],
+  ['loreal', /^loreal$/i],
+  ['walmart', /^walmart$/i],
+  ['bosideng', /^bosideng$/i],
+  ['shein', /^shein(b6)?$/i],
+  ['pntb', /^pntb$/i],
+  ['coupang', /^coupang$/i],
+  ['hps6', /^hps6$/i],
+  ['skechers', /^skechers$/i],
+  ['gpc', /^gpc$/i],
+  ['goodcang', /^(goodcang|谷仓)$/i],
+];
+const PROJECT_DIRS = /^(dksh|loreal|walmart|bosideng|shein|pntb|coupang|hps6|skechers|gpc|goodcang)\//;
+const SKIP_DIRS = /^(claude-memory|memory|_archive)\//;
 const SKIP_FILE = /(^|\/)index\.md$/;
 
 function walk(dir, out = []) {
@@ -59,7 +74,17 @@ function buildMoves() {
     const text = fs.readFileSync(abs, 'utf8').slice(0, 1500);
     const title = (text.match(/^title:\s*"?([^"\r\n]+)"?/m) || [])[1] || '';
     const base = path.basename(rel, '.md');
-    const hit = PROJECT_RULES.find(([, re]) => re.test(base) || re.test(title));
+    let hit;
+    if (BY_TAGS) {
+      if (PROJECT_DIRS.test(rel)) continue;
+      const tagsRaw = (text.match(/^tags:\s*\[([^\]]*)\]/m) || [])[1] || '';
+      const tags = tagsRaw.split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+      const hits = TAG_RULES.filter(([, re]) => tags.some((tg) => re.test(tg)));
+      if (hits.length !== 1) continue; // 没有项目 tag 或多项目 tag 不自动迁
+      hit = hits[0];
+    } else {
+      hit = PROJECT_RULES.find(([, re]) => re.test(base) || re.test(title));
+    }
     if (!hit) continue;
     const [proj] = hit;
     const parts = rel.split('/');
@@ -299,13 +324,9 @@ for (const [oldRel, newRel] of moves) {
 }
 console.log(`moved: ${moved}`);
 
-// 2) fix links in every knowledge md file
-let linkFixed = 0;
-for (const abs of walk(KNOW)) {
-  const rel = posix(path.relative(KNOW, abs));
-  if (fixLinks(rel)) linkFixed++;
-}
-console.log(`link files fixed: ${linkFixed}`);
+// 2) fix links in every knowledge md file (current-tree basename repair)
+const fixRun = spawnSync(process.execPath, [path.join(HERE, 'fix_links_after_move.mjs')], { encoding: 'utf8' });
+console.log((fixRun.stdout || fixRun.stderr || '').split('\n')[0]);
 
 // 3) rebuild indices for affected folders (old + new, including ancestors)
 const affected = new Set(['']);
