@@ -82,6 +82,8 @@ kb/
 │  ├─ kb_incident.mjs        # 事故回灌（写入 eval/cases/incidents.jsonl）+ sync 台账
 │  ├─ kb_auto_incidents.mjs  # 会话自动沉淀 eval 用例（通过→incidents，未通过→pending）
 │  ├─ kb_maintenance.mjs     # 后台维护主流程（Agent SDK loop + 飞书）
+│  ├─ embed_worker.mjs       # 本地 embedding 一次性子进程（transformers.js/ONNX）
+│  ├─ embed_daemon.mjs       # 本地 embedding 常驻服务（127.0.0.1 HTTP，闲置自动退出）
 │  ├─ kb_fix_prompt.md       # 修复 agent 系统提示词
 │  ├─ kb_task_status.mjs     # 查看计划任务状态与最近维护结果
 │  ├─ kb_hook.mjs            # Claude Code hook 包装器
@@ -105,6 +107,8 @@ kb/
 | 路径 | 内容 |
 |---|---|
 | `.kb/cache/index.json` | 页面索引缓存（frontmatter/标题/正文，按 mtime 失效） |
+| `.kb/cache/embeddings.json` | 向量缓存（每页一条 512 维 Float32 base64 + mtime/size/hash，仅 hybrid 模式） |
+| `.kb/state/embed-daemon.json` | embedding daemon 的端口/pid/模型信息（daemon 退出时删除） |
 | `.kb/sessions/<id>.json` | 会话状态：prompts（含 hitPaths）、notes、touched、recalledPaths、adoptedPaths、announced |
 | `.kb/sessions/.active.json` | 当前活跃会话指针 |
 | `.kb/state/stats.json` | 页面统计：recalls / writes / adopted / contradictions |
@@ -170,9 +174,10 @@ kb/
 
 ## 6. 召回机制（`src/core/recall.ts`）
 
-- **词法检索**，不依赖向量库；中英 token 化（bigram + 稀有编号 token）。
+- **默认词法检索**，不依赖向量库；中英 token 化（bigram + 稀有编号 token）。
+- 打分器由 `recallScorer` 选择：`lexical`（默认，见下）/ `bm25`（Okapi BM25 k1=1.2 b=0.75，同字段权重）/ `hybrid`（词法分 + 向量分）。
 - 跳过 `_archive/`（除非 `includeArchive`）、`memory/`（已每轮注入）、index 页（除非 `includeIndex`）。
-- 打分（单页）：
+- 打分（单页，`lexical`）：
 
 ```
 score = title_bigram*3.0 + summary_bigram*1.8 + tag_overlap*1.5
@@ -184,6 +189,18 @@ score = title_bigram*3.0 + summary_bigram*1.8 + tag_overlap*1.5
 
 - 父目录 `index.md` 若在候选集，额外加 `子页得分 * 0.12`。
 - 低于 `minRecallScore`（1.5）丢弃；`limit` 默认 max(5, snippet+index)。
+
+### 6.1 向量召回（可选，`hybrid`）
+
+- **模型**：本地 ONNX `Xenova/bge-small-zh-v1.5`（q8，512 维），经 `@huggingface/transformers@4.x` → `onnxruntime-node` 在 CPU 推理；首次运行从 HuggingFace 下载到 `node_modules/@huggingface/transformers/.cache/`。
+- **缓存** `.kb/cache/embeddings.json`：每页一条向量（`title+summary+tags+headings+正文前1500字`，CLS pooling + 归一化，Float32 base64），带 `mtimeMs/size/hash`；按 mtime/size 增量刷新，hash 相同复用；跳过 `index.md`、`memory/`、`_archive/`。
+- **后端** `embedProvider`：
+  - `local`：`tools/embed_worker.mjs` 一次性子进程（每次 ~1s，加载模型开销）。
+  - `daemon`：`tools/embed_daemon.mjs` 常驻进程，监听 `127.0.0.1:<随机端口>`（`GET /health`、`POST /embed`），端口/pid 写 `.kb/state/embed-daemon.json`，闲置 30 分钟自动退出；首次调用自动拉起（约 0.6s）。同步 HTTP 通过 `worker_threads` + `SharedArrayBuffer` + `Atomics.wait` 桥接（`recall()` 是同步函数）。
+- **融合**：`final = lexical + embedWeight * cos * 10`，仅当 `cos >= embedMinSimilarity` 且非 index 页才加向量分；词法结果保持原阈值/排序，向量候选单独并入；embedding 失败自动降级 `worker → lexical`。
+- **实测**（`scripts/recall_bench.mjs`，seed 22 + 口语改写 16 条）：hybrid 22/22 + 15/16（MRR 0.794 / 0.792），词法 22/22 + 14/16（0.750 / 0.734），BM25 22/22 + 14/16（0.798 / 0.690）；daemon 单次 embed 往返 ~30–80ms。
+- **命令**：`kb embed [--rebuild]` 重建缓存；`kb embed-daemon [--status|--stop]` 管理常驻进程；bench `node scripts/recall_bench.mjs --scorer=hybrid`（`KB_BENCH_PROVIDER=daemon` 走 daemon）。
+- 默认 `embedProvider: off`，不开启时行为与纯词法完全一致。
 - 三层注入：
   1. 常驻记忆（`memoryBlock`）
   2. 前 `snippetHitCount`（2）条：标题 + tags + 最多 3 条摘要片段（≤220 字）
@@ -475,6 +492,10 @@ startedAt = now
 | `snippetHitCount` / `indexHitCount` | 2 / 4 | 三层注入配额 |
 | `pathRecall` | true | 文件路径召回 |
 | `minRecallScore` | 1.5 | 召回最低分 |
+| `recallScorer` | lexical | 召回打分器：lexical / bm25 / hybrid |
+| `embedProvider` | off | 向量来源：off / local（一次性 worker）/ daemon（常驻） |
+| `embedModel` / `embedDtype` | Xenova/bge-small-zh-v1.5 / q8 | 本地 embedding 模型与 ONNX 量化 |
+| `embedWeight` / `embedMinSimilarity` | 0.35 / 0.42 | 向量分权重 / 余弦阈值 |
 | `autoMemory` | true | 会话结束自动写常驻记忆 |
 
 ---

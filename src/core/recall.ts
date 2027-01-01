@@ -4,7 +4,7 @@ import { KbStore, type KbIndex } from './store.js';
 import { bigramContainment, collapseWhitespace, tokenize, truncate } from './text.js';
 import { bulletText } from './markdown.js';
 import { matchAnyGlob, matchGlob } from './glob.js';
-import { ensureEmbeddings, loadEmbeddings, embedTexts, cosine, decodeVec } from './embed.js';
+import { ensureEmbeddings, loadEmbeddings, embedBatch, cosine, decodeVec } from './embed.js';
 
 const SNIPPET_MAX = 220;
 
@@ -29,7 +29,7 @@ export function recall(store: KbStore, query: string, opts: RecallOptions = {}):
  * failure falls back to the lexical scorer.
  */
 export function recallHybrid(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
-  if (store.cfg.embedProvider !== 'local') return recallLexical(store, query, opts);
+  if (store.cfg.embedProvider !== 'local' && store.cfg.embedProvider !== 'daemon') return recallLexical(store, query, opts);
   const q = collapseWhitespace(query);
   if (q.trim().length === 0) return [];
   const limit = opts.limit ?? 6;
@@ -44,10 +44,10 @@ export function recallHybrid(store: KbStore, query: string, opts: RecallOptions 
   const lexHits = recallLexical(store, query, { ...opts, limit: 50 });
   const lexScore = new Map(lexHits.map((h) => [h.path, h.score]));
 
-  const stats = ensureEmbeddings(store);
+  const stats = ensureEmbeddings(store, { index });
   const cache = stats.ok ? loadEmbeddings(store) : null;
   if (!cache) return recallLexical(store, query, opts);
-  const qr = embedTexts(store.cfg.embedModel, store.cfg.embedDtype, [q]);
+  const qr = embedBatch(store, [q]);
   if (!qr.ok || qr.vectors.length === 0) return recallLexical(store, query, opts);
   const qvec = qr.vectors[0]!;
 

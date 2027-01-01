@@ -62,7 +62,7 @@ export interface KbConfig {
   /** Recall scorer: 'lexical' (bigram containment, default), 'bm25' or 'hybrid'. */
   recallScorer: 'lexical' | 'bm25' | 'hybrid';
   /** Embedding provider for hybrid recall: 'off' (default) or 'local' (ONNX via tools/embed_worker.mjs). */
-  embedProvider: 'off' | 'local';
+  embedProvider: 'off' | 'local' | 'daemon';
   /** Transformers.js model id for local embeddings. */
   embedModel: string;
   /** ONNX dtype for the local embedding model. */
@@ -158,7 +158,7 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
   if (process.env['KB_RECALL_SCORER'] === 'bm25' || process.env['KB_RECALL_SCORER'] === 'lexical' || process.env['KB_RECALL_SCORER'] === 'hybrid') {
     envCfg.recallScorer = process.env['KB_RECALL_SCORER'];
   }
-  if (process.env['KB_EMBED_PROVIDER'] === 'local' || process.env['KB_EMBED_PROVIDER'] === 'off') {
+  if (process.env['KB_EMBED_PROVIDER'] === 'local' || process.env['KB_EMBED_PROVIDER'] === 'off' || process.env['KB_EMBED_PROVIDER'] === 'daemon') {
     envCfg.embedProvider = process.env['KB_EMBED_PROVIDER'];
   }
   if (process.env['KB_EMBED_MODEL']) envCfg.embedModel = process.env['KB_EMBED_MODEL'];

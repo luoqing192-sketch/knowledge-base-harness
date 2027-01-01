@@ -40,7 +40,7 @@ function matches(hitPath, pat) {
 function recall(query, limit) {
   const env = { ...ENV };
   if (SCORER !== 'lexical') env.KB_RECALL_SCORER = SCORER;
-  if (SCORER === 'hybrid') env.KB_EMBED_PROVIDER = 'local';
+  if (SCORER === 'hybrid') env.KB_EMBED_PROVIDER = process.env.KB_BENCH_PROVIDER || 'local';
   const r = spawnSync(process.execPath, [CLI, 'recall', query, '--json', '--limit', String(limit)], { encoding: 'utf8', env });
   try {
     return JSON.parse((r.stdout || '').trim() || '[]').map((h) => h.path);

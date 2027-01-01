@@ -16,7 +16,7 @@ import { KB_TOOLS, callKbTool } from './mcp/tools.js';
 import { StatsStore } from './core/evolve.js';
 import { sessionHitSummaries } from './core/session.js';
 import { tryGetAdapter } from './adapters/index.js';
-import { ensureEmbeddings } from './core/embed.js';
+import { ensureEmbeddings, ensureDaemon, stopDaemon, readDaemonState } from './core/embed.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -177,6 +177,21 @@ function cmdInstall(args: string[]): void {
   }
   out(`\n${installed} artifact(s) processed. Knowledge base: ${e.cfg.kbRoot}`);
   out('Reminder: harness hook payloads differ by version — run `kb hook <harness> <event>` by hand once to confirm.');
+}
+
+function cmdEmbedDaemon(args: string[]): void {
+  const e = engine(process.cwd());
+  if (flag(args, '--stop')) {
+    out(stopDaemon(e.store) ? 'embed daemon stopped' : 'embed daemon not running');
+    return;
+  }
+  if (flag(args, '--status')) {
+    const st = readDaemonState(e.store);
+    out(st ? JSON.stringify(st, null, 2) : 'embed daemon not running');
+    return;
+  }
+  const port = ensureDaemon(e.store);
+  out(port ? `embed daemon listening on 127.0.0.1:${port}` : 'failed to start embed daemon');
 }
 
 function cmdEmbed(args: string[]): void {
@@ -624,6 +639,7 @@ usage: kb <command> [options]
                        (claude-code, codex, qoder, workbuddy, trae, dsh, generic)
   recall "<query>"     Search the wiki (--json, --limit N)
   embed                Refresh the local embedding cache (--rebuild for full)
+  embed-daemon         Start/status/stop the local embedding daemon (--status, --stop)
   path-recall <file>   Which pages route to this file (their paths: front matter)
   note "<fact>"        Record one settled conclusion
                        (--page <path> | --supersedes "<old text>")
@@ -667,6 +683,8 @@ function main(): void {
       return cmdRecall(args);
     case 'embed':
       return cmdEmbed(args);
+    case 'embed-daemon':
+      return cmdEmbedDaemon(args);
     case 'path-recall':
       return cmdPathRecall(args);
     case 'note':

@@ -3,8 +3,14 @@
  *
  * Storage: `<dataDir>/cache/embeddings.json` — one vector per page, keyed by KB
  * relative path, with (mtimeMs, size, hash) for incremental refresh. Vectors are
- * Float32 base64-encoded. Inference runs in `tools/embed_worker.mjs` (a child
- * process, because transformers.js is async and recall() is synchronous).
+ * Float32 base64-encoded.
+ *
+ * Inference has two backends:
+ *   - 'local'  : one-shot child process (`tools/embed_worker.mjs`), ~1s per call
+ *                because the ONNX model is loaded every time.
+ *   - 'daemon' : long-lived `tools/embed_daemon.mjs` on 127.0.0.1 (auto-started
+ *                on first use), ~30-60ms per call. Sync HTTP is done with a
+ *                worker_threads + Atomics.wait bridge because recall() is sync.
  *
  * Everything here degrades gracefully: any failure returns `{ ok: false }` and
  * the caller falls back to the lexical scorer.
@@ -12,17 +18,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import type { KbStore, IndexEntry } from './store.js';
 import { writeAtomic } from './fsx.js';
 import { collapseWhitespace } from './text.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.resolve(HERE, '..', '..', 'tools', 'embed_worker.mjs');
+const DAEMON = path.resolve(HERE, '..', '..', 'tools', 'embed_daemon.mjs');
 const CACHE_VERSION = 1;
 const EMBED_TEXT_CHARS = 1500;
 const BATCH = 32;
+const DAEMON_IDLE_SECONDS = 1800;
 
 export interface EmbeddingEntry {
   mtimeMs: number;
@@ -106,6 +115,175 @@ export function embedTexts(model: string, dtype: string, texts: string[]): { ok:
   return { ok: true, dim: Number(parsed.dim) || 0, vectors: parsed.vectors.map(decodeVec) };
 }
 
+// ---------------------------------------------------------------- daemon backend
+
+export interface DaemonState {
+  port: number;
+  pid: number;
+  model: string;
+  dtype: string;
+  startedAt?: string;
+}
+
+export function daemonStateFile(store: KbStore): string {
+  return path.join(store.cfg.dataDir, 'state', 'embed-daemon.json');
+}
+
+export function readDaemonState(store: KbStore): DaemonState | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(daemonStateFile(store), 'utf8')) as DaemonState;
+    if (!parsed || !Number.isFinite(parsed.port) || parsed.port <= 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Worker source for the synchronous HTTP bridge. Node has no sync HTTP client,
+ * so a short-lived Worker does the async request and hands the result back over
+ * a SharedArrayBuffer; the main thread blocks in Atomics.wait (~30-60ms total).
+ */
+const SYNC_HTTP_WORKER = `
+const { workerData } = require('node:worker_threads');
+const http = require('node:http');
+const { port, path, method, body, shared } = workerData;
+const ctrl = new Int32Array(shared, 0, 4);
+const buf = new Uint8Array(shared, 16);
+const done = (status, text) => {
+  const b = Buffer.from(text, 'utf8');
+  const n = Math.min(b.length, buf.length);
+  buf.set(b.subarray(0, n));
+  Atomics.store(ctrl, 0, status);
+  Atomics.store(ctrl, 1, n);
+  Atomics.store(ctrl, 2, 1);
+  Atomics.notify(ctrl, 2);
+};
+const req = http.request({
+  host: '127.0.0.1', port, path, method,
+  headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body || '') },
+}, (res) => {
+  const chunks = [];
+  res.on('data', (c) => chunks.push(c));
+  res.on('end', () => done(res.statusCode || 0, Buffer.concat(chunks).toString('utf8')));
+});
+req.on('error', (e) => done(-1, String((e && e.message) || e)));
+if (body) req.write(body);
+req.end();
+`;
+
+export function syncHttp(
+  port: number,
+  pathName: string,
+  method: 'GET' | 'POST',
+  body?: string,
+  timeoutMs = 8000,
+): { status: number; body: string } | { error: string } {
+  const shared = new SharedArrayBuffer(16 + 4 * 1024 * 1024);
+  const ctrl = new Int32Array(shared, 0, 4);
+  const data = new Uint8Array(shared, 16);
+  const w = new Worker(SYNC_HTTP_WORKER, {
+    eval: true,
+    workerData: { port, path: pathName, method, body: body ?? '', shared },
+  });
+  w.unref();
+  const waited = Atomics.wait(ctrl, 2, 0, timeoutMs);
+  if (waited === 'timed-out') {
+    void w.terminate();
+    return { error: `timeout after ${timeoutMs}ms` };
+  }
+  const status = Atomics.load(ctrl, 0);
+  const len = Atomics.load(ctrl, 1);
+  const text = Buffer.from(data.subarray(0, len)).toString('utf8');
+  void w.terminate();
+  if (status < 0) return { error: text || 'request failed' };
+  return { status, body: text };
+}
+
+function daemonHealthy(state: DaemonState): boolean {
+  const r = syncHttp(state.port, '/health', 'GET', undefined, 2000);
+  return 'status' in r && r.status === 200 && r.body.includes('"ok":true');
+}
+
+/**
+ * Find or start the embedding daemon. Returns its port, or null when it cannot
+ * be started (caller then falls back to the one-shot worker / lexical scorer).
+ * Set KB_EMBED_NO_AUTOSTART=1 to only look for an already running daemon.
+ */
+export function ensureDaemon(store: KbStore): number | null {
+  const model = store.cfg.embedModel;
+  const dtype = store.cfg.embedDtype;
+  const state = readDaemonState(store);
+  if (state && state.model === model && state.dtype === dtype && daemonHealthy(state)) return state.port;
+  if (process.env['KB_EMBED_NO_AUTOSTART'] === '1') return null;
+
+  const file = daemonStateFile(store);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const child = spawn(
+    process.execPath,
+    [DAEMON, '--state', file, `--model=${model}`, `--dtype=${dtype}`, `--idle=${DAEMON_IDLE_SECONDS}`],
+    { detached: true, stdio: 'ignore', cwd: path.dirname(path.dirname(file)) },
+  );
+  child.unref();
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const st = readDaemonState(store);
+    if (st && st.model === model && st.dtype === dtype && daemonHealthy(st)) return st.port;
+    spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},150)']);
+  }
+  return null;
+}
+
+export function stopDaemon(store: KbStore): boolean {
+  const state = readDaemonState(store);
+  if (!state) return false;
+  try {
+    process.kill(state.pid);
+  } catch {
+    /* already gone */
+  }
+  try {
+    fs.unlinkSync(daemonStateFile(store));
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
+
+/** Embed through the daemon; auto-starts it if needed. */
+export function embedTextsDaemon(
+  store: KbStore,
+  texts: string[],
+): { ok: true; dim: number; vectors: Float32Array[] } | { ok: false; error: string } {
+  if (texts.length === 0) return { ok: true, dim: 0, vectors: [] };
+  const port = ensureDaemon(store);
+  if (port === null) return { ok: false, error: 'embed daemon unavailable' };
+  const r = syncHttp(port, '/embed', 'POST', JSON.stringify({ texts }), 30_000);
+  if ('error' in r) return { ok: false, error: r.error };
+  if (r.status !== 200) return { ok: false, error: `daemon status ${r.status}: ${r.body.slice(0, 200)}` };
+  let parsed: { ok?: boolean; dim?: number; vectors?: string[]; error?: string };
+  try {
+    parsed = JSON.parse(r.body);
+  } catch {
+    return { ok: false, error: `daemon output not JSON: ${r.body.slice(0, 200)}` };
+  }
+  if (!parsed.ok || !Array.isArray(parsed.vectors)) return { ok: false, error: parsed.error || 'daemon embed failed' };
+  return { ok: true, dim: Number(parsed.dim) || 0, vectors: parsed.vectors.map(decodeVec) };
+}
+
+/** Embed with the configured backend: daemon when provider==='daemon', else one-shot worker. */
+export function embedBatch(
+  store: KbStore,
+  texts: string[],
+): { ok: true; dim: number; vectors: Float32Array[] } | { ok: false; error: string } {
+  if (store.cfg.embedProvider === 'daemon') {
+    const viaDaemon = embedTextsDaemon(store, texts);
+    if (viaDaemon.ok) return viaDaemon;
+    return embedTexts(store.cfg.embedModel, store.cfg.embedDtype, texts);
+  }
+  return embedTexts(store.cfg.embedModel, store.cfg.embedDtype, texts);
+}
+
 function readCache(file: string, model: string): EmbeddingCache | null {
   try {
     if (!fs.existsSync(file)) return null;
@@ -121,11 +299,11 @@ function readCache(file: string, model: string): EmbeddingCache | null {
  * Bring the embedding cache up to date (incremental by mtime/size, hash-checked).
  * Pages in `memory/` and `_archive/` are skipped, matching recall().
  */
-export function ensureEmbeddings(store: KbStore, opts: { force?: boolean } = {}): EmbedStats {
+export function ensureEmbeddings(store: KbStore, opts: { force?: boolean; index?: ReturnType<KbStore['loadIndex']> } = {}): EmbedStats {
   const cfg = store.cfg;
   const model = cfg.embedModel;
   const file = store.paths.embeddingsFile;
-  const index = store.loadIndex();
+  const index = opts.index ?? store.loadIndex();
   const memoryPrefix = store.memoryRelDir();
   const old = opts.force ? null : readCache(file, model);
   const entries: Record<string, EmbeddingEntry> = old ? { ...old.entries } : {};
@@ -167,7 +345,7 @@ export function ensureEmbeddings(store: KbStore, opts: { force?: boolean } = {})
 
   for (let i = 0; i < toEmbed.length; i += BATCH) {
     const batch = toEmbed.slice(i, i + BATCH);
-    const res = embedTexts(model, cfg.embedDtype, batch.map((b) => b.text));
+    const res = embedBatch(store, batch.map((b) => b.text));
     if (!res.ok) return { ok: false, embedded, reused, removed, dim, error: res.error };
     dim = res.dim;
     batch.forEach((b, j) => {

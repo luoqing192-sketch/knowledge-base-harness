@@ -32,7 +32,7 @@ Claude Code hooks ──► 引擎（dist/cli.js）
    - 每轮注入、硬字符预算（默认 4000 / 2000 字），超预算拒绝写入，需要先腾挪。
 
 2. **按需召回层** `knowledge/**/*.md`
-   - 词法召回（中英 bigram + 稀有编号 token 加权），不依赖向量库、离线可用；
+   - 词法召回（中英 bigram + 稀有编号 token 加权），不依赖向量库、离线可用；可选 `bm25` 或 `hybrid`（词法 + 本地 ONNX embedding 向量）打分器；
    - 三层渐进式披露：目录索引只列链接 → 命中页给标题+摘要 → 高相关页给摘要片段；
    - 低于 `minRecallScore` 的结果直接丢弃，避免闲聊触发知识注入。
 
@@ -98,8 +98,8 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 | `minRecallScore` | `1.5` | 召回最低分，低于该值不注入 |
 | `pathRecall` | `true` | 是否开启文件路径召回（依赖页面 `paths:`） |
 | `recallScorer` | `lexical` | 召回打分器：`lexical`（默认）/ `bm25` / `hybrid`（词法+向量）；环境变量 `KB_RECALL_SCORER` 可覆盖 |
-| `embedProvider` | `off` | 向量来源：`off`（默认）/ `local`（本地 ONNX，`tools/embed_worker.mjs`）；环境变量 `KB_EMBED_PROVIDER` |
-| `embedModel` / `embedDtype` | `Xenova/bge-small-zh-v1.5` / `q8` | 本地 embedding 模型与 ONNX 量化 |
+| `embedProvider` | `off` | 向量来源：`off`（默认）/ `local`（一次性子进程 `tools/embed_worker.mjs`，每次约 1s）/ `daemon`（常驻 `tools/embed_daemon.mjs`，约 30–80ms，首次自动拉起）；环境变量 `KB_EMBED_PROVIDER` |
+| `embedModel` / `embedDtype` | `Xenova/bge-small-zh-v1.5` / `q8` | 本地 embedding 模型与 ONNX 量化（512 维） |
 | `embedWeight` / `embedMinSimilarity` | `0.35` / `0.42` | 向量分权重 / 余弦阈值（低于阈值不计分，用于过滤闲聊） |
 | `autoMemory` | `true` | 会话结束时自动把高置信的持久结论写入常驻记忆 |
 
@@ -277,7 +277,7 @@ npm run demo        # 端到端演示（临时目录中跑 init → 写入 → �
 
 ## 6. 已知边界
 
-- 召回是词法召回 + 手写用例，不是语义向量检索；知识规模到数千级时可再加一层向量召回。
+- 召回默认是词法召回（离线、零依赖）；可开启 `recallScorer: hybrid` + `embedProvider: daemon` 叠加本地 ONNX 向量召回（`Xenova/bge-small-zh-v1.5`，首次运行会从 HuggingFace 下载约 23MB 模型到 `node_modules/@huggingface/transformers/.cache/`，之后离线可用）；向量缓存 `.kb/cache/embeddings.json`，模型不可用时自动降级为纯词法。
 - 自动蒸馏默认保守：助手回复中的普通叙述不会自动入库，需要显式 `kb: ...` / `kb_note`，或用户高置信陈述。
 - `tools/kb_migrate.py` 不属于通用能力，不随本仓库分发；从已有笔记迁移时请按自身结构另写一次性导入脚本。
 - 运行时 hooks 出错会静默退出，不打断 Claude Code 会话；排查可设 `KB_HOOK_VERBOSE=1`。

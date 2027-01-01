@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cosine, encodeVec, decodeVec, hashText, pageEmbedText } from '../src/core/embed.js';
+import { cosine, encodeVec, decodeVec, hashText, pageEmbedText, readDaemonState, daemonStateFile } from '../src/core/embed.js';
 import { recall } from '../src/core/recall.js';
 import { sandbox, type Sandbox } from './helpers.js';
 
@@ -40,6 +40,34 @@ describe('embedding helpers', () => {
     expect(text).toContain('S');
     expect(text).toContain('wes');
     expect(text).toContain('body');
+  });
+});
+
+describe('daemon helpers', () => {
+  it('readDaemonState returns null when no state file exists', () => {
+    const sb = sandbox();
+    try {
+      expect(daemonStateFile(sb.engine.store)).toContain('embed-daemon.json');
+      expect(readDaemonState(sb.engine.store)).toBeNull();
+    } finally {
+      sb.cleanup();
+    }
+  });
+
+  it('hybrid with daemon provider falls back to lexical when no daemon is reachable', () => {
+    const prev = process.env['KB_EMBED_NO_AUTOSTART'];
+    process.env['KB_EMBED_NO_AUTOSTART'] = '1';
+    const sb = sandbox({ embedProvider: 'daemon' });
+    try {
+      sb.engine.addManualConclusions(['库存扣减必须走 updateStock 唯一入口 (commit 111aaaa)'], 'wes/stock.md');
+      const hits = recall(sb.engine.store, '库存扣减 updateStock', { limit: 5, scorer: 'hybrid' });
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0]!.path).toBe('wes/stock.md');
+    } finally {
+      sb.cleanup();
+      if (prev === undefined) delete process.env['KB_EMBED_NO_AUTOSTART'];
+      else process.env['KB_EMBED_NO_AUTOSTART'] = prev;
+    }
   });
 });
 
