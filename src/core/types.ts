@@ -162,7 +162,7 @@ export interface RecallOptions {
   includeArchive?: boolean;
   minScore?: number;
   /** Override the configured scorer for this call. */
-  scorer?: 'lexical' | 'bm25';
+  scorer?: 'lexical' | 'bm25' | 'hybrid';
 }
 
 export interface UpsertRequest {

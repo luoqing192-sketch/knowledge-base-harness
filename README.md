@@ -97,6 +97,10 @@ Claude Code hooks ──► 引擎（dist/cli.js）
 | `snippetHitCount` / `indexHitCount` | `2` / `4` | 召回片段数 / 标题摘要数 |
 | `minRecallScore` | `1.5` | 召回最低分，低于该值不注入 |
 | `pathRecall` | `true` | 是否开启文件路径召回（依赖页面 `paths:`） |
+| `recallScorer` | `lexical` | 召回打分器：`lexical`（默认）/ `bm25` / `hybrid`（词法+向量）；环境变量 `KB_RECALL_SCORER` 可覆盖 |
+| `embedProvider` | `off` | 向量来源：`off`（默认）/ `local`（本地 ONNX，`tools/embed_worker.mjs`）；环境变量 `KB_EMBED_PROVIDER` |
+| `embedModel` / `embedDtype` | `Xenova/bge-small-zh-v1.5` / `q8` | 本地 embedding 模型与 ONNX 量化 |
+| `embedWeight` / `embedMinSimilarity` | `0.35` / `0.42` | 向量分权重 / 余弦阈值（低于阈值不计分，用于过滤闲聊） |
 | `autoMemory` | `true` | 会话结束时自动把高置信的持久结论写入常驻记忆 |
 
 ## 3. 使用 SOP

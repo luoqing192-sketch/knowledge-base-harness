@@ -4,6 +4,7 @@ import { KbStore, type KbIndex } from './store.js';
 import { bigramContainment, collapseWhitespace, tokenize, truncate } from './text.js';
 import { bulletText } from './markdown.js';
 import { matchAnyGlob, matchGlob } from './glob.js';
+import { ensureEmbeddings, loadEmbeddings, embedTexts, cosine, decodeVec } from './embed.js';
 
 const SNIPPET_MAX = 220;
 
@@ -18,7 +19,84 @@ interface Scored {
  */
 export function recall(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
   const scorer = opts.scorer ?? store.cfg.recallScorer ?? 'lexical';
+  if (scorer === 'hybrid') return recallHybrid(store, query, opts);
   return scorer === 'bm25' ? recallBm25(store, query, opts) : recallLexical(store, query, opts);
+}
+
+/**
+ * Hybrid recall: lexical score (dominant, preserves exact-token matching) plus a
+ * weighted cosine-similarity term from the local embedding cache. Any embedding
+ * failure falls back to the lexical scorer.
+ */
+export function recallHybrid(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
+  if (store.cfg.embedProvider !== 'local') return recallLexical(store, query, opts);
+  const q = collapseWhitespace(query);
+  if (q.trim().length === 0) return [];
+  const limit = opts.limit ?? 6;
+  const minScore = opts.minScore ?? 0.01;
+  const index = store.loadIndex();
+  const qtokens = uniqueTokens(q);
+  if (qtokens.length === 0) return [];
+
+  // Lexical hits keep the caller's normal threshold/ranking (a low floor would let
+  // folder index pages accumulate parent-boost from hundreds of weak children).
+  // Vector-only candidates are added below from the embedding cache.
+  const lexHits = recallLexical(store, query, { ...opts, limit: 50 });
+  const lexScore = new Map(lexHits.map((h) => [h.path, h.score]));
+
+  const stats = ensureEmbeddings(store);
+  const cache = stats.ok ? loadEmbeddings(store) : null;
+  if (!cache) return recallLexical(store, query, opts);
+  const qr = embedTexts(store.cfg.embedModel, store.cfg.embedDtype, [q]);
+  if (!qr.ok || qr.vectors.length === 0) return recallLexical(store, query, opts);
+  const qvec = qr.vectors[0]!;
+
+  const weight = store.cfg.embedWeight;
+  const minSim = store.cfg.embedMinSimilarity;
+  const vecScore = new Map<string, number>();
+  for (const [rel, e] of Object.entries(cache.entries)) {
+    if (!index.entries[rel]) continue;
+    const cos = cosine(qvec, decodeVec(e.vec));
+    if (cos < minSim) continue;
+    vecScore.set(rel, weight * cos * 10);
+  }
+
+  const scored: Scored[] = [];
+  for (const rel of new Set<string>([...lexScore.keys(), ...vecScore.keys()])) {
+    const entry = index.entries[rel];
+    if (!entry) continue;
+    const isIndex = path.posix.basename(rel) === 'index.md';
+    if (isIndex && opts.includeIndex === false) continue;
+    const ls = lexScore.get(rel) ?? 0;
+    const vs = vecScore.get(rel) ?? 0;
+    const score = ls + vs;
+    if (score < minScore) continue;
+    scored.push({ rel, score, snippets: extractSnippets(entry.meta.text, qtokens) });
+  }
+
+  const boosted = new Map<string, number>();
+  for (const s of scored) boosted.set(s.rel, s.score);
+  for (const s of scored) {
+    const parentDir = path.posix.dirname(s.rel);
+    const parentIndex = parentDir === '.' ? 'index.md' : `${parentDir}/index.md`;
+    if (boosted.has(parentIndex)) boosted.set(parentIndex, boosted.get(parentIndex)! + s.score * 0.12);
+  }
+
+  return scored
+    .map((s) => {
+      const entry = index.entries[s.rel]!;
+      return {
+        path: s.rel,
+        title: entry.meta.frontmatter.title,
+        summary: entry.meta.frontmatter.summary,
+        tags: entry.meta.frontmatter.tags,
+        score: round(boosted.get(s.rel) ?? s.score),
+        snippets: s.snippets,
+        isIndex: path.posix.basename(s.rel) === 'index.md',
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }
 
 /**

@@ -16,6 +16,7 @@ import { KB_TOOLS, callKbTool } from './mcp/tools.js';
 import { StatsStore } from './core/evolve.js';
 import { sessionHitSummaries } from './core/session.js';
 import { tryGetAdapter } from './adapters/index.js';
+import { ensureEmbeddings } from './core/embed.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -176,6 +177,14 @@ function cmdInstall(args: string[]): void {
   }
   out(`\n${installed} artifact(s) processed. Knowledge base: ${e.cfg.kbRoot}`);
   out('Reminder: harness hook payloads differ by version — run `kb hook <harness> <event>` by hand once to confirm.');
+}
+
+function cmdEmbed(args: string[]): void {
+  const e = engine(process.cwd());
+  const force = flag(args, '--rebuild') || flag(args, '--force');
+  const res = ensureEmbeddings(e.store, { force });
+  out(JSON.stringify(res, null, 2));
+  if (!res.ok) process.exitCode = 1;
 }
 
 function cmdRecall(args: string[]): void {
@@ -614,6 +623,7 @@ usage: kb <command> [options]
   install [harness…]   Install hook/MCP/rules integration for harnesses
                        (claude-code, codex, qoder, workbuddy, trae, dsh, generic)
   recall "<query>"     Search the wiki (--json, --limit N)
+  embed                Refresh the local embedding cache (--rebuild for full)
   path-recall <file>   Which pages route to this file (their paths: front matter)
   note "<fact>"        Record one settled conclusion
                        (--page <path> | --supersedes "<old text>")
@@ -655,6 +665,8 @@ function main(): void {
     case 'recall':
     case 'search':
       return cmdRecall(args);
+    case 'embed':
+      return cmdEmbed(args);
     case 'path-recall':
       return cmdPathRecall(args);
     case 'note':

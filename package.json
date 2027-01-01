@@ -44,5 +44,8 @@
     "mcp",
     "markdown",
     "memory"
-  ]
+  ],
+  "dependencies": {
+    "@huggingface/transformers": "^4.4.0"
+  }
 }

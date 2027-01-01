@@ -59,8 +59,18 @@ export interface KbConfig {
    * naming it in the prompt.
    */
   pathRecall: boolean;
-  /** Recall scorer: 'lexical' (bigram containment, default) or 'bm25'. */
-  recallScorer: 'lexical' | 'bm25';
+  /** Recall scorer: 'lexical' (bigram containment, default), 'bm25' or 'hybrid'. */
+  recallScorer: 'lexical' | 'bm25' | 'hybrid';
+  /** Embedding provider for hybrid recall: 'off' (default) or 'local' (ONNX via tools/embed_worker.mjs). */
+  embedProvider: 'off' | 'local';
+  /** Transformers.js model id for local embeddings. */
+  embedModel: string;
+  /** ONNX dtype for the local embedding model. */
+  embedDtype: string;
+  /** Weight of the cosine similarity term added to the lexical score. */
+  embedWeight: number;
+  /** Minimum cosine similarity for a vector hit to count (filters chitchat). */
+  embedMinSimilarity: number;
 }
 
 export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> = {
@@ -84,6 +94,11 @@ export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> 
   indexHitCount: 4,
   pathRecall: true,
   recallScorer: 'lexical',
+  embedProvider: 'off',
+  embedModel: 'Xenova/bge-small-zh-v1.5',
+  embedDtype: 'q8',
+  embedWeight: 0.35,
+  embedMinSimilarity: 0.42,
 };
 
 export const MEMORY_DIRNAME = 'memory';
@@ -140,8 +155,18 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
   if (process.env['KB_ROOT']) envCfg.kbRoot = process.env['KB_ROOT'];
   if (process.env['KB_DATA_DIR']) envCfg.dataDir = process.env['KB_DATA_DIR'];
   if (process.env['KB_MEMORY_DIR']) envCfg.memoryDir = process.env['KB_MEMORY_DIR'];
-  if (process.env['KB_RECALL_SCORER'] === 'bm25' || process.env['KB_RECALL_SCORER'] === 'lexical') {
+  if (process.env['KB_RECALL_SCORER'] === 'bm25' || process.env['KB_RECALL_SCORER'] === 'lexical' || process.env['KB_RECALL_SCORER'] === 'hybrid') {
     envCfg.recallScorer = process.env['KB_RECALL_SCORER'];
+  }
+  if (process.env['KB_EMBED_PROVIDER'] === 'local' || process.env['KB_EMBED_PROVIDER'] === 'off') {
+    envCfg.embedProvider = process.env['KB_EMBED_PROVIDER'];
+  }
+  if (process.env['KB_EMBED_MODEL']) envCfg.embedModel = process.env['KB_EMBED_MODEL'];
+  if (process.env['KB_EMBED_WEIGHT'] && Number.isFinite(Number(process.env['KB_EMBED_WEIGHT']))) {
+    envCfg.embedWeight = Number(process.env['KB_EMBED_WEIGHT']);
+  }
+  if (process.env['KB_EMBED_MIN_SIM'] && Number.isFinite(Number(process.env['KB_EMBED_MIN_SIM']))) {
+    envCfg.embedMinSimilarity = Number(process.env['KB_EMBED_MIN_SIM']);
   }
 
   const cfg: KbConfig = {
@@ -201,6 +226,7 @@ export function dataPaths(cfg: KbConfig) {
   const d = cfg.dataDir;
   return {
     indexFile: path.join(d, 'cache', 'index.json'),
+    embeddingsFile: path.join(d, 'cache', 'embeddings.json'),
     sessionsDir: path.join(d, 'sessions'),
     activeSession: path.join(d, 'sessions', '.active.json'),
     stateDir: path.join(d, 'state'),
