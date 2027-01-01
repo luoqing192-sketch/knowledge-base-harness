@@ -59,6 +59,8 @@ export interface KbConfig {
    * naming it in the prompt.
    */
   pathRecall: boolean;
+  /** Recall scorer: 'lexical' (bigram containment, default) or 'bm25'. */
+  recallScorer: 'lexical' | 'bm25';
 }
 
 export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> = {
@@ -81,6 +83,7 @@ export const DEFAULT_CONFIG: Omit<KbConfig, 'kbRoot' | 'dataDir' | 'memoryDir'> 
   snippetHitCount: 2,
   indexHitCount: 4,
   pathRecall: true,
+  recallScorer: 'lexical',
 };
 
 export const MEMORY_DIRNAME = 'memory';
@@ -137,6 +140,9 @@ export function loadConfig(cwd: string, overrides: Partial<KbConfig> = {}): KbCo
   if (process.env['KB_ROOT']) envCfg.kbRoot = process.env['KB_ROOT'];
   if (process.env['KB_DATA_DIR']) envCfg.dataDir = process.env['KB_DATA_DIR'];
   if (process.env['KB_MEMORY_DIR']) envCfg.memoryDir = process.env['KB_MEMORY_DIR'];
+  if (process.env['KB_RECALL_SCORER'] === 'bm25' || process.env['KB_RECALL_SCORER'] === 'lexical') {
+    envCfg.recallScorer = process.env['KB_RECALL_SCORER'];
+  }
 
   const cfg: KbConfig = {
     ...DEFAULT_CONFIG,

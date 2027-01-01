@@ -161,6 +161,8 @@ export interface RecallOptions {
   /** Include `_archive` pages (off by default: they are historical). */
   includeArchive?: boolean;
   minScore?: number;
+  /** Override the configured scorer for this call. */
+  scorer?: 'lexical' | 'bm25';
 }
 
 export interface UpsertRequest {

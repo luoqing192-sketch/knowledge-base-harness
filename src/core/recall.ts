@@ -14,13 +14,21 @@ interface Scored {
 }
 
 /**
+ * Recall dispatcher: picks the scorer from the call override, then config.
+ */
+export function recall(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
+  const scorer = opts.scorer ?? store.cfg.recallScorer ?? 'lexical';
+  return scorer === 'bm25' ? recallBm25(store, query, opts) : recallLexical(store, query, opts);
+}
+
+/**
  * Lexical recall over the wiki tree.
  *
  * Scoring is intentionally boring and explainable: title/summary/tag hits
  * dominate, body hits add, a shallow-page bias keeps hub pages reachable, and
  * folder structure gives the parent a small boost so the tree stays coherent.
  */
-export function recall(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
+export function recallLexical(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
   const q = collapseWhitespace(query);
   if (q.trim().length === 0) return [];
   const limit = opts.limit ?? 6;
@@ -122,12 +130,159 @@ export function recall(store: KbStore, query: string, opts: RecallOptions = {}):
   return hits;
 }
 
+/**
+ * BM25 recall over the wiki tree (Okapi BM25, k1=1.2, b=0.75).
+ *
+ * Same field weights as the lexical scorer (title/summary/tags/headings/body),
+ * but term weighting uses corpus-wide IDF and tf saturation + length
+ * normalisation instead of raw bigram containment. Chinese is tokenised with
+ * the shared bigram+unigram tokenizer, so no external segmenter is needed.
+ */
+export function recallBm25(store: KbStore, query: string, opts: RecallOptions = {}): RecallHit[] {
+  const q = collapseWhitespace(query);
+  if (q.trim().length === 0) return [];
+  const limit = opts.limit ?? 6;
+  const minScore = opts.minScore ?? 0.01;
+  const index = store.loadIndex();
+  const qtokens = [...new Set(bm25Tokens(q))];
+  if (qtokens.length === 0) return [];
+  const memoryPrefix = store.memoryRelDir();
+  const k1 = 1.2;
+  const b = 0.75;
+
+  const FIELD_WEIGHTS: Array<[string, number]> = [
+    ['title', 3.0],
+    ['summary', 1.8],
+    ['tags', 1.5],
+    ['headings', 1.2],
+    ['body', 1.0],
+  ];
+
+  interface Doc {
+    rel: string;
+    isIndex: boolean;
+    title: string;
+    text: string;
+    tfs: Array<Map<string, number>>;
+    lens: number[];
+  }
+
+  const docs: Doc[] = [];
+  for (const entry of Object.values(index.entries)) {
+    const rel = entry.path;
+    const isIndex = path.posix.basename(rel) === 'index.md';
+    const inArchive = rel.split('/').includes('_archive');
+    if (inArchive && !opts.includeArchive) continue;
+    if (isIndex && opts.includeIndex === false) continue;
+    if (memoryPrefix !== '' && (rel === memoryPrefix || rel.startsWith(memoryPrefix + '/'))) continue;
+    const meta = entry.meta;
+    const fieldTexts: Record<string, string> = {
+      title: meta.frontmatter.title,
+      summary: meta.frontmatter.summary,
+      tags: meta.frontmatter.tags.join(' '),
+      headings: meta.headings.join(' '),
+      body: meta.text,
+    };
+    const tfs: Array<Map<string, number>> = [];
+    const lens: number[] = [];
+    for (const [name] of FIELD_WEIGHTS) {
+      const toks = bm25Tokens(fieldTexts[name] ?? '');
+      const tf = new Map<string, number>();
+      for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
+      tfs.push(tf);
+      lens.push(toks.length);
+    }
+    docs.push({ rel, isIndex, title: meta.frontmatter.title, text: meta.text, tfs, lens });
+  }
+  if (docs.length === 0) return [];
+
+  const N = docs.length;
+  const avgLens: number[] = FIELD_WEIGHTS.map((_, fi) => {
+    let sum = 0;
+    for (const d of docs) sum += d.lens[fi]!;
+    return Math.max(1, sum / N);
+  });
+
+  // Document frequency per query token across all fields (a token present in any
+  // field counts as a document hit).
+  const df = new Map<string, number>();
+  for (const t of qtokens) {
+    let c = 0;
+    for (const d of docs) {
+      if (d.tfs.some((tf) => tf.has(t))) c++;
+    }
+    df.set(t, c);
+  }
+
+  const scored: Scored[] = [];
+  for (const d of docs) {
+    let score = 0;
+    FIELD_WEIGHTS.forEach(([, weight], fi) => {
+      const tf = d.tfs[fi]!;
+      const dl = d.lens[fi]!;
+      const norm = 1 - b + (b * dl) / avgLens[fi]!;
+      let fieldScore = 0;
+      for (const t of qtokens) {
+        const f = tf.get(t);
+        if (!f) continue;
+        const n = df.get(t) ?? 0;
+        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+        fieldScore += idf * ((f * (k1 + 1)) / (f + k1 * norm));
+      }
+      score += weight * fieldScore;
+    });
+
+    // Same small adjustments as the lexical scorer. Normalise by query length so
+    // the configured minRecallScore (calibrated for the lexical scorer) keeps
+    // chitchat from injecting noise.
+    const exactBoost = d.title.toLowerCase().includes(q.toLowerCase()) ? 2.0 : 0;
+    const indexPenalty = d.isIndex ? 2.0 : 0;
+    score = score / Math.max(1, qtokens.length) + exactBoost - indexPenalty;
+    if (score < minScore) continue;
+    scored.push({ rel: d.rel, score, snippets: extractSnippets(d.text, qtokens) });
+  }
+
+  // A folder that scored well lifts its own index page a little.
+  const boosted = new Map<string, number>();
+  for (const s of scored) boosted.set(s.rel, s.score);
+  for (const s of scored) {
+    const parentDir = path.posix.dirname(s.rel);
+    const parentIndex = parentDir === '.' ? 'index.md' : `${parentDir}/index.md`;
+    if (boosted.has(parentIndex)) {
+      boosted.set(parentIndex, boosted.get(parentIndex)! + s.score * 0.12);
+    }
+  }
+
+  const hits: RecallHit[] = scored
+    .map((s) => {
+      const entry = index.entries[s.rel]!;
+      return {
+        path: s.rel,
+        title: entry.meta.frontmatter.title,
+        summary: entry.meta.frontmatter.summary,
+        tags: entry.meta.frontmatter.tags,
+        score: round(boosted.get(s.rel) ?? s.score),
+        snippets: s.snippets,
+        isIndex: path.posix.basename(s.rel) === 'index.md',
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+
+  return hits;
+}
+
 function round(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
 function uniqueTokens(s: string): string[] {
   return [...new Set(tokenize(s))];
+}
+
+/** BM25 tokens: drop single-char CJK unigrams (noise) — keep latin words + CJK bigrams. */
+function bm25Tokens(s: string): string[] {
+  return tokenize(s).filter((t) => !(t.length === 1 && /[\u3400-\u9fff]/.test(t)));
 }
 
 function tagOverlap(qtokens: string[], tags: string[]): number {

@@ -80,6 +80,19 @@ describe('recall', () => {
     expect(hits).toHaveLength(0);
   });
 
+  it('bm25 scorer finds the page for a Chinese question', () => {
+    seed();
+    const hits = recall(sb.engine.store, USER_PROMPT, { limit: 5, scorer: 'bm25' });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]!.snippets.join(' ')).toContain('updateStock');
+  });
+
+  it('bm25 scorer returns nothing for an unrelated question', () => {
+    seed();
+    const hits = recall(sb.engine.store, '量子纠缠退相干时间', { limit: 5, scorer: 'bm25' });
+    expect(hits).toHaveLength(0);
+  });
+
   it('renders a bounded context block', () => {
     seed();
     const hits = recall(sb.engine.store, USER_PROMPT, { limit: 5 });
