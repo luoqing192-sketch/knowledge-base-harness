@@ -84,6 +84,7 @@ kb/
 │  ├─ kb_maintenance.mjs     # 后台维护主流程（Agent SDK loop + 飞书）
 │  ├─ embed_worker.mjs       # 本地 embedding 一次性子进程（transformers.js/ONNX）
 │  ├─ embed_daemon.mjs       # 本地 embedding 常驻服务（127.0.0.1 HTTP，闲置自动退出）
+│  ├─ embed_daemon.cmd       # 开机常驻入口（--idle=0；由 Startup 文件夹 kb-embed-daemon.vbs 拉起）
 │  ├─ kb_fix_prompt.md       # 修复 agent 系统提示词
 │  ├─ kb_task_status.mjs     # 查看计划任务状态与最近维护结果
 │  ├─ kb_hook.mjs            # Claude Code hook 包装器
@@ -197,6 +198,7 @@ score = title_bigram*3.0 + summary_bigram*1.8 + tag_overlap*1.5
 - **后端** `embedProvider`：
   - `local`：`tools/embed_worker.mjs` 一次性子进程（每次 ~1s，加载模型开销）。
   - `daemon`：`tools/embed_daemon.mjs` 常驻进程，监听 `127.0.0.1:<随机端口>`（`GET /health`、`POST /embed`），端口/pid 写 `.kb/state/embed-daemon.json`，闲置 30 分钟自动退出；首次调用自动拉起（约 0.6s）。同步 HTTP 通过 `worker_threads` + `SharedArrayBuffer` + `Atomics.wait` 桥接（`recall()` 是同步函数）。
+  - **开机常驻**：`tools/embed_daemon.cmd`（`--idle=0` 不自动退出）放在用户 Startup 文件夹的 `kb-embed-daemon.vbs` 里隐藏启动；`kb embed-daemon --status` 查看、`--stop` 停止。daemon 已运行时 `ensureDaemon()` 直接复用，不再另起。
 - **融合**：`final = lexical + embedWeight * cos * 10`，仅当 `cos >= embedMinSimilarity` 且非 index 页才加向量分；词法结果保持原阈值/排序，向量候选单独并入；embedding 失败自动降级 `worker → lexical`。
 - **实测**（`scripts/recall_bench.mjs`，seed 22 + 口语改写 16 条）：hybrid 22/22 + 15/16（MRR 0.794 / 0.792），词法 22/22 + 14/16（0.750 / 0.734），BM25 22/22 + 14/16（0.798 / 0.690）；daemon 单次 embed 往返 ~30–80ms。
 - **命令**：`kb embed [--rebuild]` 重建缓存；`kb embed-daemon [--status|--stop]` 管理常驻进程；bench `node scripts/recall_bench.mjs --scorer=hybrid`（`KB_BENCH_PROVIDER=daemon` 走 daemon）。
