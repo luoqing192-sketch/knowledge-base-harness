@@ -19,5 +19,11 @@
   "indexHitCount": 4,
   "pathRecall": true,
   "minRecallScore": 1.5,
-  "autoMemory": true
+  "autoMemory": true,
+  "recallScorer": "hybrid",
+  "embedProvider": "daemon",
+  "embedModel": "Xenova/bge-small-zh-v1.5",
+  "embedDtype": "q8",
+  "embedWeight": 0.35,
+  "embedMinSimilarity": 0.42
 }
