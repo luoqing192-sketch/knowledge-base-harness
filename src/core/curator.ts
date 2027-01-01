@@ -43,6 +43,9 @@ const ARCHIVE_DIR = '_archive';
 
 const GENERIC_TAGS = new Set([
   'archive', 'index', 'memory', 'playbook', 'auto-promoted', 'wiki', 'consolidated',
+  // Coarse product domains (added to auto-created pages) are buckets, not topics.
+  'wes', 'imhs', 'dp', 'ess', 'project-next', 'sim', 'loreal', 'op-visual',
+  'json-page', 'dev-env', 'cloud-ops', 'business', 'career', 'claude-memory',
 ]);
 
 /** Filenames that are almost certainly an accident of a session, not a topic. */

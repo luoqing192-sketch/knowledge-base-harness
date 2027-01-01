@@ -361,7 +361,7 @@ export class KbStore {
     title: string,
     summary: string,
     tags: string[],
-    opts: { parentDir?: string; explicitName?: string } = {},
+    opts: { parentDir?: string; explicitName?: string; type?: string } = {},
   ): string {
     const parentDir = (opts.parentDir ?? '').replace(/^\/|\/$/g, '');
     const maxDirSegs = Math.max(0, this.cfg.maxDepth);
@@ -369,11 +369,18 @@ export class KbStore {
     if (dirSegs.length > maxDirSegs) {
       throw new Error(`kb: refusing to create ${parentDir}: deeper than maxDepth=${maxDirSegs}`);
     }
+    const domain = deriveDomain(tags, parentDir);
+    const finalTags = dedupeTags([...tags, domain]);
+    const usedIds = new Set<string>();
+    for (const entry of Object.values(this.loadIndex().entries)) {
+      const id = String(entry.meta.frontmatter.id ?? '');
+      if (id) usedIds.add(id);
+    }
     const baseSlug = opts.explicitName ?? slugify(title);
     let slug = baseSlug || `page-${Date.now().toString(36)}`;
     let rel = parentDir === '' ? `${slug}.md` : `${parentDir}/${slug}.md`;
     let n = 1;
-    while (this.exists(rel)) {
+    while (this.exists(rel) || (!opts.explicitName && usedIds.has(slug))) {
       if (opts.explicitName) throw new Error(`kb: page already exists: ${rel}`);
       n++;
       slug = `${baseSlug}-${n}`;
@@ -384,13 +391,15 @@ export class KbStore {
         id: slug,
         title: truncate(collapseWhitespace(title), 100),
         summary: truncate(collapseWhitespace(summary), 200),
-        tags: dedupeTags(tags),
+        tags: finalTags,
         level: this.depthOf(rel),
         parent: parentDir === '' ? '-' : slugify(parentDir.split('/').pop()!),
         created: isoDate(),
         updated: isoDate(),
         revision: 1,
         confidence: 'medium',
+        // Controlled-vocabulary fields required by kb_lint.py for every leaf page.
+        extra: { domain, type: opts.type ?? 'reference', status: 'active' },
       },
       titleLine: `# ${truncate(collapseWhitespace(title), 100)}`,
       preamble: summary ? [collapseWhitespace(summary)] : [],
@@ -432,4 +441,28 @@ export function dedupeTags(tags: string[]): string[] {
     out.push(clean);
   }
   return out;
+}
+
+/** Controlled-vocabulary domains accepted by kb_lint.py. */
+const KNOWN_DOMAINS = new Set([
+  'wes', 'imhs', 'dp', 'ess', 'project-next', 'sim', 'loreal', 'op-visual',
+  'json-page', 'dev-env', 'cloud-ops', 'business', 'career', 'claude-memory',
+]);
+
+/** Project folders map to the product domain whose code their notes describe. */
+const PROJECT_DOMAIN: Record<string, string> = {
+  dksh: 'wes', walmart: 'wes', pntb: 'wes', coupang: 'wes', hps6: 'wes',
+  skechers: 'wes', gpc: 'wes', goodcang: 'wes', playbooks: 'wes',
+  bosideng: 'imhs', shein: 'imhs',
+};
+
+/** Pick a vocabulary-valid `domain` for a newly created page. */
+export function deriveDomain(tags: string[], folder: string): string {
+  for (const t of tags) {
+    const k = t.trim().toLowerCase();
+    if (KNOWN_DOMAINS.has(k)) return k;
+  }
+  const top = (folder.split('/')[0] ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (KNOWN_DOMAINS.has(top)) return top;
+  return PROJECT_DOMAIN[top] ?? 'wes';
 }
