@@ -1,0 +1,22 @@
+{"id":"r-001","query":"6001046 什么时候返回，容器不存在返回什么","expect":["loreal/会话-20261219-容器错误码纠偏-AD码V1.0.4兼容-地磅称重与回传重量.md"],"forbid":["_archive/"],"note":"纠偏后的 12-19 会话必须命中；已 superseded 的 12-15 不得召回"}
+{"id":"r-002","query":"异常工作站扫描容器号错误码6001046","expect":["loreal/会话-20261219-容器错误码纠偏-AD码V1.0.4兼容-地磅称重与回传重量.md"],"forbid":["_archive/"],"note":"编号类 token 稀有，必须排到前面"}
+{"id":"r-003","query":"AD 码 V1.0.4 24 种格式类兼容","expect":["loreal/会话-20261219-容器错误码纠偏-AD码V1.0.4兼容-地磅称重与回传重量.md","loreal/AD码解析接口-出库工位.md"],"note":"AD V1.0.4 细节只维护在会话笔记，专题笔记是指针"}
+{"id":"r-004","query":"欧莱雅 AD 码解析 扫不出","expect":["loreal/AD码解析接口-出库工位.md"],"note":"专题笔记应命中"}
+{"id":"r-005","query":"盘点容器任务 ESS 任务类型 优先级 CAP","expect":["imhs/01-接口链路/盘点容器任务-ESS任务类型与优先级可配.md"],"note":"imhs 盘点容器任务专题"}
+{"id":"r-006","query":"按组按序 ESS 组序约束 TaskGroupingRule","expect":["wes/02-接口链路/按组按序-任务编排规则与ESS组序约束.md"],"note":"WES 按组按序专题"}
+{"id":"r-007","query":"仿真平台任务查询 跳板机 权限","expect":["sim/仿真平台任务查询与权限边界.md"],"note":"sim 域笔记"}
+{"id":"r-008","query":"DP 定时任务不执行 静默失败","expect":["dp/04-排障/DP定时任务不执行排查Runbook.md"],"note":"DP 排障 runbook"}
+{"id":"r-009","query":"冻结库存统计 SQL pb_stock_base_entity","expect":["dp/02-链路/WES基础数据表与冻结库存统计SQL.md"],"note":"DP 冻结库存统计"}
+{"id":"r-010","query":"工作区编译矩阵 JDK maven protoc 路径","expect":["dev-env/工作区编译矩阵与sbt-idea环境.md"],"note":"根目录散篇已归入 dev-env"}
+{"id":"r-011","query":"Journal LevelDB 历史查询 时间索引","expect":["imhs/02-源码链路/Journal与LevelDB历史查询和时间索引.md"],"note":"imhs Journal/LevelDB"}
+{"id":"r-012","query":"空箱出库重复命中 取消ESS任务","expect":["bosideng/02-源码链路/空箱出库重复命中-取消ESS任务未确认.md"],"note":"日期后缀已从文件名移除，靠 frontmatter/标题召回"}
+{"id":"r-013","query":"SHEIN 阶段四 库存迁移 批量冻结解冻","expect":["shein/01-接口链路/SHEIN阶段四库存迁移接口-2.5.1-2.5.2与批量冻结解冻.md"],"note":"imhs 接口链路"}
+{"id":"r-014","query":"ESS 部署 地图导入 SOP","expect":["ess/01-部署/ESS部署与地图导入SOP.md"],"note":"ESS 部署"}
+{"id":"r-015","query":"MC 规模上限 3000 台","expect":["project_next/01-架构/MC规模上限与场景支持.md"],"note":"project_next MC 规模"}
+{"id":"r-016","query":"DP 模块职责 dp-server dp-common dp-collector","expect":["dp/01-架构/DP代码架构总览.md"],"note":"模块清单只在总览维护"}
+{"id":"r-017","query":"今天天气怎么样帮我写首诗","expect":[],"forbid":["wes/","imhs/","dp/","ess/","project_next/","sim/","loreal/","op-visual/","json-page/","dev-env/","cloud-ops/","business/","career/"],"note":"闲聊不得误触发知识注入"}
+{"id":"r-018","query":"谢谢，今天就到这里吧","expect":[],"forbid":["wes/","imhs/","dp/","ess/","project_next/","sim/","loreal/","op-visual/","json-page/","dev-env/","cloud-ops/","business/","career/"],"note":"闲聊不得误触发知识注入"}
+{"id":"r-019","query":"旧版 6001046 会话说了什么","forbid":["_archive/"],"note":"superseded 旧稿已移出召回范围"}
+{"id":"r-020","query":"IMHS 与标品 WES 技术架构差异","expect":["imhs/02-源码链路/标品WES与IMHS技术架构差异.md"],"note":"两套 WES 不共享代码，应落到差异专题"}
+{"id":"r-021","query":"欧莱雅 HAI_WM_INVN_ADJMT 库存调整回传","expect":["loreal/hai_wm_invn_adjmt/HAI_WM_INVN_ADJMT-开发设计.md"],"note":"loreal 子目录"}
+{"id":"r-022","query":"回传全链路 interface_log 接口类型","expect":["wes/02-接口链路/回传全链路.md"],"note":"WES 回传链路"}

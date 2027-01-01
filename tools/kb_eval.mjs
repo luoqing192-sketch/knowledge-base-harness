@@ -73,11 +73,13 @@ function recall(query, limit) {
 }
 
 const retrievalSeeds = readJsonl(path.join(CASES, 'retrieval.jsonl'));
+const paraphraseSeeds = readJsonl(path.join(CASES, 'retrieval.paraphrase.jsonl'));
 const gateSeeds = readJsonl(path.join(CASES, 'gate.jsonl'));
 const incidents = readJsonl(path.join(CASES, 'incidents.jsonl'));
 
 const retrievalCases = [
   ...retrievalSeeds.map((c) => ({ ...c, origin: 'retrieval.jsonl' })),
+  ...paraphraseSeeds.map((c) => ({ ...c, origin: 'retrieval.paraphrase.jsonl' })),
   ...incidents
     .filter((c) => RETRIEVAL_KINDS.has(c.kind))
     .map((c) => ({

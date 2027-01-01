@@ -3,6 +3,7 @@
 ## 目录
 
 - `cases/retrieval.jsonl`：检索回归种子（id / query / expect / forbid / note）。`expect` 是必须出现在 top-k 的笔记路径（相对 `knowledge`）；`forbid` 是不得出现的路径或目录前缀（以 `/` 结尾）。
+- `cases/retrieval.paraphrase.jsonl`：口语改写检索种子（同样由 `kb_eval.mjs` 读取、进入每日定期评测），用来覆盖词法/向量在口语化问法上的差异。
 - `cases/gate.jsonl`：结论门控种子（id / text / expect=accept|reject）。
 - `cases/incidents.jsonl`：`kb_incident.mjs` / `kb_auto_incidents.mjs` 追加的线上问题，自动进入评测：
   - `missed-reference`（漏读参考文件）→ 转 retrieval（expect）
@@ -14,6 +15,7 @@
 - `cases/incidents.pending.jsonl`：`kb_auto_incidents.mjs` 扫出来但**当前 recall/门控未通过**的候选，不进评测，等规则修好后再转正。
 - `results/latest.json` / `latest.md`：`kb_eval.mjs` 的最新结果；`results/lint.json`：`kb_lint.py` 明细。
 - `INCIDENTS.md`：事故台账（人读），由 `kb_incident.mjs sync` 从 `incidents.jsonl` 全量重建，不手工追加。
+- 版本跟踪：`cases/*.jsonl`（retrieval / retrieval.paraphrase / gate / incidents）已纳入 git；`incidents.pending.jsonl`、`results/`、`INCIDENTS.md` 仍忽略。
 
 ## 运行
 

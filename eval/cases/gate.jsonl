@@ -1,0 +1,35 @@
+{"id":"g-001","text":"确认了：本地启动 WES 必须设置 MOCK_ESS=on，否则连不上 ESS","expect":"accept","note":"harness eval 集"}
+{"id":"g-002","text":"这里必须注意一下安全问题，别乱改","expect":"reject","note":"纯告诫"}
+{"id":"g-003","text":"实测把 ttl 设为 0 之后 cache.log 不再报错","expect":"accept","note":"实测证据"}
+{"id":"g-004","text":"把 jdk 换成 21 就好了","expect":"accept","note":"修复型结论"}
+{"id":"g-005","text":"这个不能删","expect":"reject","note":"无主语告诫"}
+{"id":"g-006","text":"那个报错是端口没开","expect":"accept","note":"已知边界样本"}
+{"id":"g-007","text":"大概在第 3 步会失败","expect":"reject","note":"模糊限定"}
+{"id":"g-008","text":"返仓入参必须回传 SN，否则 ESS 拒单 (commit 4e871a50bb)","expect":"accept","note":"规则+证据"}
+{"id":"g-009","text":"我们也许应该重构一下这块代码","expect":"reject","note":"试探"}
+{"id":"g-010","text":"订单箱状态机是 PICKING→SEALED/HANG_UP/CANCELED 三态","expect":"accept","note":"事实结论"}
+{"id":"g-011","text":"日志里报 429 说明信号量是负数","expect":"accept","note":"事实结论"}
+{"id":"g-012","text":"我刚才跑了测试","expect":"reject","note":"过程闲聊"}
+{"id":"g-013","text":"预约单在 15 分钟内未到货会自动取消","expect":"accept","note":"held-out"}
+{"id":"g-014","text":"这个接口返回 401 是因为 token 过期了，要重新换","expect":"accept","note":"held-out"}
+{"id":"g-015","text":"库位标签为空时 ESS 会回落到 warehouseCode","expect":"accept","note":"held-out"}
+{"id":"g-016","text":"我觉得应该先重构一下","expect":"reject","note":"held-out"}
+{"id":"g-017","text":"要不要加个缓存","expect":"reject","note":"held-out"}
+{"id":"g-018","text":"改成按 orderNo 聚合之后性能从 8s 降到 200ms","expect":"accept","note":"held-out"}
+{"id":"g-019","text":"这个方案也许可行吧","expect":"reject","note":"held-out"}
+{"id":"g-020","text":"返仓在 Actor 内直调，没有埋点，插件只能在 http 入口清 SN","expect":"accept","note":"held-out"}
+{"id":"g-021","text":"先跑一下看看","expect":"reject","note":"held-out"}
+{"id":"g-022","text":"sonar 门禁阈值配在服务端不在仓库里","expect":"accept","note":"held-out"}
+{"id":"g-023","text":"大概是网络抖动","expect":"reject","note":"held-out"}
+{"id":"g-024","text":"JDK 17 才能编译 WES，21 会因为 lombok 失败","expect":"accept","note":"held-out"}
+{"id":"g-025","text":"注意空托清退有三道拦截","expect":"accept","note":"held-out"}
+{"id":"g-026","text":"等等我再确认下","expect":"reject","note":"held-out"}
+{"id":"g-027","text":"实测把 redis 的 db 从 0 换成 1 之后快照就正常了","expect":"accept","note":"held-out"}
+{"id":"g-028","text":"这个可能跟版本有关系","expect":"reject","note":"held-out"}
+{"id":"g-029","text":"你好，在吗","expect":"reject","note":"闲聊"}
+{"id":"g-030","text":"谢谢，今天就到这里吧","expect":"reject","note":"闲聊"}
+{"id":"g-031","text":"好的没问题","expect":"reject","note":"闲聊"}
+{"id":"g-032","text":"今天天气怎么样","expect":"reject","note":"闲聊"}
+{"id":"g-033","text":"我们刚才聊到哪了","expect":"reject","note":"闲聊"}
+{"id":"g-034","text":"这个可能也许大概吧","expect":"reject","note":"模糊"}
+{"id":"g-035","text":"实测 6001046 只在容器存在但无异常任务时返回（commit b4d2c994a4）","expect":"accept","note":"纠偏后的正确口径可入库"}

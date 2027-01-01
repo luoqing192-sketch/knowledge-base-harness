@@ -15,6 +15,8 @@ eval/results/*
 !eval/results/.gitkeep
 eval/cases/*
 !eval/cases/.gitkeep
+!eval/cases/*.jsonl
+eval/cases/incidents.pending.jsonl
 eval/INCIDENTS.md
 
 # personal one-off migration tools / reports
